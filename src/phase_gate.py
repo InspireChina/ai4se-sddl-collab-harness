@@ -14,6 +14,16 @@ from .parsers.approval_parser import (
 )
 from .parsers.clarification_parser import parse_clarification_checklist
 from .parsers.requirement_parser import parse_requirement_metadata
+from .parsers.implementation_parser import (
+    ImplementationTable,
+    has_manual_followup,
+    implementation_settled,
+    open_task_labels,
+    parse_implementation_table,
+    parse_task_ids,
+    table_rows_all_done,
+    tasks_covered,
+)
 from .parsers.test_report_parser import (
     ReportTable,
     confidence_settled,
@@ -283,6 +293,8 @@ def resolve_phase_resume(
     """根据已有阶段 md 判定续跑切入点；无产出或不适用的节点返回 None。"""
     if node_id == "verify_tests":
         return _resolve_verify_resume(docs_dir, state)
+    if node_id == "implement_code":
+        return _resolve_implement_resume(docs_dir, state)
     if node_id not in _RESUME_GUIDED_NODES:
         return None
     cfg = PHASE_CONFIGS.get(node_id)
@@ -368,6 +380,13 @@ def _validate_agent_done_approval(content: str, cfg: PhaseConfig) -> bool:
     if not _validate_generic_final(content, cfg):
         return False
     return read_approval_status(content, cfg.approval_block) == "approved"
+
+
+def _validate_implementation_final(content: str, cfg: PhaseConfig) -> bool:
+    """实现定稿：approval 为 approved，进度表每行 done，且有人工后续事项。"""
+    if not _validate_agent_done_approval(content, cfg):
+        return False
+    return table_rows_all_done(content) and has_manual_followup(content)
 
 
 def _validate_test_report_final(content: str, cfg: PhaseConfig) -> bool:
@@ -469,6 +488,90 @@ def _fmt_class_names(names: list[str]) -> str:
     return text
 
 
+def _required_task_ids(docs_dir: Path, state: DevWorkflowState) -> list[str]:
+    role = delivery_role_from_docs(docs_dir, state)
+    path = find_output(docs_dir, "03-tasks.md", role or None)
+    if path is None or not path.is_file():
+        return []
+    return parse_task_ids(path.read_text(encoding="utf-8"))
+
+
+def _resolve_implement_resume(docs_dir: Path, state: DevWorkflowState) -> PhaseResumeHint:
+    """编码续跑只看实现进度表：done 的任务不重做。"""
+    auto = bool(state.get("auto"))
+    path = _stage_file(docs_dir, "implement_code", state)
+    if path is None or not path.is_file():
+        return PhaseResumeHint(stage="fresh", auto=auto)
+
+    content = path.read_text(encoding="utf-8")
+    body = _body_without_status(content)
+    table = parse_implementation_table(content)
+    label = path.name
+    if table is None and len(body) < 40:
+        return PhaseResumeHint(stage="fresh", output_label=label, auto=auto)
+
+    required = _required_task_ids(docs_dir, state)
+    approval = read_approval_status(content, "implementation_approval")
+    settled = implementation_settled(content, required)
+    tasks_ready = table_rows_all_done(content) and tasks_covered(content, required)
+    if approval == "approved" and settled:
+        stage = "done"
+    elif approval == "approved":
+        stage = "repair"
+    elif not tasks_ready:
+        stage = "execute"
+    else:
+        stage = "finalize"
+
+    open_items = open_task_labels(content, required)
+    return PhaseResumeHint(
+        stage=stage,
+        pending_count=len(open_items),
+        output_label=label,
+        auto=auto,
+        detail=_implement_resume_inject(stage, label, table, open_items),
+    )
+
+
+def _implement_resume_inject(
+    stage: str,
+    label: str,
+    table: ImplementationTable | None,
+    open_items: list[str],
+) -> str:
+    done = _fmt_class_names(table.ids("done") if table is not None else [])
+    pending = _fmt_class_names(open_items)
+    if stage == "done":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 已定稿，实现进度表全部为 done，且已有人工后续事项。",
+            "> **禁止**重写已完成任务的代码，**禁止**改表。本节点已完成，直接结束。",
+        ]
+    elif stage == "repair":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 的 approval 已是 approved，但实现进度表未全部 done，"
+            "或任务清单里的任务还没对齐，或缺少 `## 人工后续事项`。",
+            f"> 已 done 的任务：{done}。**禁止**重做这些任务。",
+            f"> 未完成：{pending}。",
+            "> 补齐进度表；没有人工后续事项就写「无」。approval 保持 `approved`。",
+        ]
+    elif stage == "finalize":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 的实现进度表已全部 done，且与任务清单对齐。",
+            f"> 已 done 的任务：{done}。**禁止**重写这些任务的代码，**禁止**把状态改回去。",
+            "> **立即收尾**：确认 `## 人工后续事项` 已写明可执行条目，没有则写「无」；"
+            "把 `implementation_approval.status` 写成 `approved`。",
+        ]
+    else:
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 的编码还没完成。续跑只看实现进度表。",
+            f"> 已 done 的任务：{done}。**禁止**重做，**禁止**改这些行的状态。",
+            f"> 未完成：{pending}。从第一条未完成任务继续。",
+            "> 开始做某条时把状态改成 `doing`（同时只允许一行 doing）；做完立刻改成 `done` 并写下变更文件，再做下一条。",
+            "> 全部 done 之前禁止写 `approved`。",
+        ]
+    return "\n".join(lines) + "\n"
+
+
 def _validate_plan_final(content: str, cfg: PhaseConfig) -> bool:
     """计划定稿必须带 plan_metadata，后续节点才知道读哪些仓库规则。"""
     if not _validate_generic_final(content, cfg):
@@ -490,7 +593,7 @@ CONTENT_VALIDATORS: dict[str, Callable[[str, PhaseConfig], bool]] = {
     "design_test_cases": _validate_test_cases_final,
     "plan_session": _validate_plan_final,
     "split_tasks": _validate_generic_final,
-    "implement_code": _validate_agent_done_approval,
+    "implement_code": _validate_implementation_final,
     "verify_tests": _validate_test_report_final,
     "ai_review": _validate_agent_done_approval,
     "commit_code": _validate_agent_done_approval,
@@ -525,6 +628,10 @@ def phase_content_ready(docs_dir: Path, node_id: str, state: DevWorkflowState) -
 
     validator = CONTENT_VALIDATORS.get(node_id, _validate_generic_final)
     if not validator(content, cfg):
+        return False
+    if node_id == "implement_code" and not tasks_covered(
+        content, _required_task_ids(docs_dir, state)
+    ):
         return False
     return _role_file_ready(docs_dir, node_id, final_path, content)
 

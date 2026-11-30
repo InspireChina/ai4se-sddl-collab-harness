@@ -1,0 +1,140 @@
+"""编码节点：实现进度表对齐任务清单，并按未完成任务续跑。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from src.parsers.implementation_parser import parse_task_ids
+from src.phase_gate import phase_complete, resolve_phase_resume
+from src.role_output import write_output_path
+
+
+def _tasks(*ids: str) -> str:
+    lines = ["# 任务", "", "## 任务详情", ""]
+    for task_id in ids:
+        lines.append(f"### {task_id}：做一件事")
+        lines.append("")
+    lines.extend(
+        [
+            "```markdown",
+            "### TASK9：示例不要算",
+            "```",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _report(*, approved: bool, rows: str, manual: bool = True) -> str:
+    status = "approved" if approved else "pending"
+    followup = "## 人工后续事项\n\n无\n" if manual else ""
+    return f"""# 实现报告
+
+## 实现进度表
+
+| 任务 | 状态 | 变更文件 | 备注 |
+|------|------|----------|------|
+{rows}
+## 关键决策
+
+按任务清单实现。
+
+{followup}
+```yaml implementation_approval
+status: {status}
+confirmed_at: "2026-01-01T00:00:00Z"
+user_note: "done"
+```
+"""
+
+
+def _write(docs: Path, logical: str, text: str) -> None:
+    path = write_output_path(docs, logical, "backend")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_task_ids_ignore_fenced_example() -> None:
+    assert parse_task_ids(_tasks("TASK1", "TASK2")) == ["TASK1", "TASK2"]
+
+
+def test_phase_complete_requires_every_task_done(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    state = {"delivery_role": "backend"}
+    _write(docs, "03-tasks.md", _tasks("TASK1", "TASK2"))
+    _write(
+        docs,
+        "04-implementation.md",
+        _report(approved=True, rows="| TASK1 | done | src/A.java | |\n"),
+    )
+    assert not phase_complete(docs, "implement_code", state)
+
+    _write(
+        docs,
+        "04-implementation.md",
+        _report(
+            approved=True,
+            rows="| TASK1 | done | src/A.java | |\n| TASK2 | done | src/B.java | |\n",
+            manual=False,
+        ),
+    )
+    assert not phase_complete(docs, "implement_code", state)
+
+    _write(
+        docs,
+        "04-implementation.md",
+        _report(
+            approved=True,
+            rows="| TASK1 | done | src/A.java | |\n| TASK2 | done | src/B.java | |\n",
+        ),
+    )
+    assert phase_complete(docs, "implement_code", state)
+
+
+def test_resume_execute_names_open_task(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    _write(docs, "03-tasks.md", _tasks("TASK1", "TASK2"))
+    _write(
+        docs,
+        "04-implementation.md",
+        _report(
+            approved=False,
+            rows="| TASK1 | done | src/A.java | |\n| TASK2 | doing | | |\n",
+        ),
+    )
+    hint = resolve_phase_resume(docs, "implement_code", {"delivery_role": "backend"})
+    assert hint is not None
+    assert hint.stage == "execute"
+    text = hint.inject_markdown
+    assert "TASK1" in text
+    assert "TASK2（doing）" in text
+    assert "重做" in text
+
+
+def test_resume_finalize_when_tasks_done_but_not_approved(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    _write(docs, "03-tasks.md", _tasks("TASK1"))
+    _write(
+        docs,
+        "04-implementation.md",
+        _report(approved=False, rows="| TASK1 | done | src/A.java | |\n"),
+    )
+    hint = resolve_phase_resume(docs, "implement_code", {"delivery_role": "backend"})
+    assert hint is not None
+    assert hint.stage == "finalize"
+    assert "人工后续事项" in hint.inject_markdown
+    assert "approved" in hint.inject_markdown
+
+
+def test_resume_repair_when_approved_but_task_missing(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    _write(docs, "03-tasks.md", _tasks("TASK1", "TASK2"))
+    _write(
+        docs,
+        "04-implementation.md",
+        _report(approved=True, rows="| TASK1 | done | src/A.java | |\n"),
+    )
+    hint = resolve_phase_resume(docs, "implement_code", {"delivery_role": "backend"})
+    assert hint is not None
+    assert hint.stage == "repair"
+    assert "TASK2（表中缺失）" in hint.inject_markdown

@@ -175,5 +175,8 @@ def test_insert_resume_fallback_prepend_without_mode_header() -> None:
     assert insert_resume_inject(prompt, inject).startswith(inject)
 
 
-def test_resume_not_applied_to_implement(tmp_path: Path) -> None:
-    assert resolve_phase_resume(tmp_path, "implement_code", {}) is None
+def test_implement_resume_fresh_when_missing(tmp_path: Path) -> None:
+    hint = resolve_phase_resume(tmp_path, "implement_code", {})
+    assert hint is not None
+    assert hint.stage == "fresh"
+    assert hint.inject_markdown == ""
