@@ -14,7 +14,12 @@ from .parsers.approval_parser import (
 )
 from .parsers.clarification_parser import parse_clarification_checklist
 from .parsers.requirement_parser import parse_requirement_metadata
-from .parsers.test_report_parser import has_test_result_table
+from .parsers.test_report_parser import (
+    ReportTable,
+    confidence_settled,
+    parse_test_report_table,
+    report_suite_ready,
+)
 from .role_output import (
     ROLE_SCOPED_OUTPUTS,
     find_output,
@@ -178,13 +183,16 @@ class PhaseResumeHint:
     人工：向用户提问 / 等人确认后才写 approved。
     """
 
-    stage: str  # fresh | clarify | await_approval
+    stage: str  # fresh | clarify | await_approval | execute | score | finalize | repair | done
     pending_count: int = 0
     output_label: str = ""
     auto: bool = False
+    detail: str = ""
 
     @property
     def inject_markdown(self) -> str:
+        if self.detail:
+            return self.detail
         if self.stage == "fresh":
             return ""
         label = self.output_label or "本节点产出文件"
@@ -273,6 +281,8 @@ def resolve_phase_resume(
     docs_dir: Path, node_id: str, state: DevWorkflowState
 ) -> PhaseResumeHint | None:
     """根据已有阶段 md 判定续跑切入点；无产出或不适用的节点返回 None。"""
+    if node_id == "verify_tests":
+        return _resolve_verify_resume(docs_dir, state)
     if node_id not in _RESUME_GUIDED_NODES:
         return None
     cfg = PHASE_CONFIGS.get(node_id)
@@ -361,10 +371,102 @@ def _validate_agent_done_approval(content: str, cfg: PhaseConfig) -> bool:
 
 
 def _validate_test_report_final(content: str, cfg: PhaseConfig) -> bool:
-    """测试报告定稿：须有用例结果表，且 ``test_report_approval.status == approved``。"""
+    """测试报告定稿：approval 为 approved，且测试报告表进度 complete、每行 pass。"""
     if not _validate_agent_done_approval(content, cfg):
         return False
-    return has_test_result_table(content)
+    return report_suite_ready(content)
+
+
+def _resolve_verify_resume(docs_dir: Path, state: DevWorkflowState) -> PhaseResumeHint:
+    """测试节点续跑只看测试报告表：pass 的类不重跑，failed 的类改原行。"""
+    auto = bool(state.get("auto"))
+    path = _stage_file(docs_dir, "verify_tests", state)
+    if path is None or not path.is_file():
+        return PhaseResumeHint(stage="fresh", auto=auto)
+
+    content = path.read_text(encoding="utf-8")
+    body = _body_without_status(content)
+    table = parse_test_report_table(content)
+    label = path.name
+    if table is None and len(body) < 40:
+        return PhaseResumeHint(stage="fresh", output_label=label, auto=auto)
+
+    approval = read_approval_status(content, "test_report_approval")
+    ready = report_suite_ready(content)
+    if approval == "approved" and ready:
+        stage = "done"
+    elif approval == "approved":
+        stage = "repair"
+    elif not ready:
+        stage = "execute"
+    elif not confidence_settled(content):
+        stage = "score"
+    else:
+        stage = "finalize"
+
+    failed = table.names("fail") if table is not None else []
+    return PhaseResumeHint(
+        stage=stage,
+        pending_count=len(failed),
+        output_label=label,
+        auto=auto,
+        detail=_verify_resume_inject(stage, label, table),
+    )
+
+
+def _verify_resume_inject(
+    stage: str, label: str, table: ReportTable | None
+) -> str:
+    passed = _fmt_class_names(table.names("pass") if table is not None else [])
+    failed = _fmt_class_names(table.names("fail") if table is not None else [])
+    if stage == "done":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 已定稿，测试报告表进度 complete 且全部为 pass。",
+            "> **禁止**重跑、禁止改表、禁止重写报告。本节点已完成，直接结束。",
+        ]
+    elif stage == "repair":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 的 approval 已是 approved，但测试报告表还不能放行"
+            "（没有这张表、进度不是 complete，或仍有 failed）。",
+            f"> 已 pass 的测试类：{passed}。**禁止**重跑这些类。",
+            f"> 仍 failed 的测试类：{failed}。修完后**改原行**，不要为同一个测试类再追加一行。",
+            "> **禁止**重写整篇报告。表补齐且全部 pass 后把进度写成 `complete`，approval 保持 `approved`。",
+        ]
+    elif stage == "score":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 的测试报告表已完成，应执行测试类全部 pass。",
+            "> **禁止**重跑已 pass 的类，**禁止**改这些行，**禁止**从阶段 1 重写测试。",
+            "> **立即进入阶段 3**：写最终置信度。低于 0.8 才进阶段 4 补测；"
+            "补测的类测完立刻追加一行，并把进度改回 `in_progress`，再次全部 pass 后再写 `complete`。",
+            "> 置信度已 ≥ 0.8 或已写明已做尽时，不要再补测，进入阶段 5 只补其余章节并写 approved。",
+        ]
+    elif stage == "finalize":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 的测试报告表已全部 pass，置信度已有结论，approval 还不是 approved。",
+            "> **禁止**再跑已 pass 的测试类，**禁止**重写测试报告表。",
+            "> **立即定稿**：补齐执行环境、验证循环摘要、用例追溯表、置信度评估、问题与建议；"
+            "用例结果表紧挨测试报告表，不要拆开；"
+            "进度保持 `complete`；把 `test_report_approval.status` 写成 `approved`。",
+        ]
+    else:
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 的测试还没完成。续跑只看测试报告表，不看用例结果表。",
+            f"> 已 pass 的测试类：{passed}。**禁止**重跑，**禁止**改这些行。",
+            f"> 仍 failed 的测试类：{failed}。修完后**改原行**，不要追加重复行。",
+            "> 还没出现在表里的测试类继续测。**每测完一个类立刻写一行**，再测下一个。",
+            "> 进度保持 `in_progress`。禁止等到阶段 5 再写这张表，禁止写 `approved`。",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _fmt_class_names(names: list[str]) -> str:
+    if not names:
+        return "（无）"
+    shown = names[:15]
+    text = "、".join(shown)
+    if len(names) > 15:
+        text += f" 等 {len(names)} 个"
+    return text
 
 
 def _validate_plan_final(content: str, cfg: PhaseConfig) -> bool:
