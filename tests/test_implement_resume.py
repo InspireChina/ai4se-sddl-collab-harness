@@ -138,3 +138,37 @@ def test_resume_repair_when_approved_but_task_missing(tmp_path: Path) -> None:
     assert hint is not None
     assert hint.stage == "repair"
     assert "TASK2（表中缺失）" in hint.inject_markdown
+
+
+def test_blocked_waits_for_user_and_does_not_pass(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    state = {"delivery_role": "backend"}
+    rows = (
+        "| TASK1 | done | src/A.java | |\n"
+        "| TASK2 | blocked | | 本地没有目标数据库，取消状态的表结构迁移没法在这次执行 |\n"
+    )
+    _write(docs, "03-tasks.md", _tasks("TASK1", "TASK2"))
+    _write(docs, "04-implementation.md", _report(approved=False, rows=rows))
+    assert not phase_complete(docs, "implement_code", state)
+    hint = resolve_phase_resume(docs, "implement_code", state)
+    assert hint is not None
+    assert hint.stage == "await_user"
+    assert "目标数据库" in hint.inject_markdown
+    assert "accepted" in hint.inject_markdown
+
+
+def test_accepted_passes_after_user_agrees(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    state = {"delivery_role": "backend"}
+    rows = (
+        "| TASK1 | done | src/A.java | |\n"
+        "| TASK2 | accepted | | 人工介入：本地没有目标数据库，表结构迁移由人来执行 |\n"
+    )
+    body = _report(approved=True, rows=rows, manual=False)
+    body = body.replace(
+        "```yaml implementation_approval",
+        "## 人工后续事项\n\n- TASK2：人工介入：本地没有目标数据库，表结构迁移由人来执行。\n\n```yaml implementation_approval",
+    )
+    _write(docs, "03-tasks.md", _tasks("TASK1", "TASK2"))
+    _write(docs, "04-implementation.md", body)
+    assert phase_complete(docs, "implement_code", state)

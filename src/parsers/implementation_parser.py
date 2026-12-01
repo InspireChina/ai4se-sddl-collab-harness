@@ -16,6 +16,7 @@ _DONE = frozenset({"done", "完成", "已完成"})
 _PENDING = frozenset({"pending", "未开始", "todo"})
 _DOING = frozenset({"doing", "进行中", "in_progress"})
 _BLOCKED = frozenset({"blocked", "阻塞"})
+_ACCEPTED = frozenset({"accepted", "已确认", "同意继续"})
 
 
 @dataclass(frozen=True)
@@ -73,23 +74,31 @@ def parse_implementation_table(content: str) -> ImplementationTable | None:
     return ImplementationTable(rows=tuple(_progress_rows(table)))
 
 
+def _row_closed(row: TaskProgressRow) -> bool:
+    """done 已落地。accepted 表示用户已决定人工介入或当前不做，备注里写了这个决定。"""
+    if row.status == "done":
+        return True
+    note = row.note.strip()
+    return row.status == "accepted" and ("人工介入" in note or "当前不做" in note)
+
+
 def table_rows_all_done(content: str) -> bool:
-    """实现进度表至少一行，且每一行状态都是 done。"""
+    """至少一行，且每一行都已结束：done，或用户已决定人工介入 / 当前不做的 accepted。"""
     table = parse_implementation_table(content)
     if table is None or not table.rows:
         return False
-    return all(row.status == "done" for row in table.rows)
+    return all(_row_closed(row) for row in table.rows)
 
 
 def tasks_covered(content: str, required_ids: list[str]) -> bool:
-    """任务清单没有 ### TASKn 时不做对齐。有清单时，每个编号都要在表里且为 done。"""
+    """任务清单没有 ### TASKn 时不做对齐。有清单时，每个编号都要在表里且已结束。"""
     if not required_ids:
         return True
     table = parse_implementation_table(content)
     if table is None:
         return False
-    done = set(table.ids("done"))
-    return all(task_id in done for task_id in required_ids)
+    closed = {row.task_id for row in table.rows if _row_closed(row)}
+    return all(task_id in closed for task_id in required_ids)
 
 
 def has_manual_followup(content: str) -> bool:
@@ -97,28 +106,55 @@ def has_manual_followup(content: str) -> bool:
     return any(line.startswith("## ") and "人工后续事项" in line for line in body.splitlines())
 
 
+def accepted_followup_ready(content: str) -> bool:
+    """有 accepted 行时，人工后续事项里必须出现对应任务编号。"""
+    if not has_manual_followup(content):
+        return False
+    table = parse_implementation_table(content)
+    if table is None:
+        return False
+    accepted = [row.task_id for row in table.rows if row.status == "accepted"]
+    if not accepted:
+        return True
+    section = _heading_section(_strip_workflow_status(content), "人工后续事项") or ""
+    return all(task_id in section for task_id in accepted)
+
+
 def implementation_settled(content: str, required_ids: list[str]) -> bool:
     return (
         table_rows_all_done(content)
         and tasks_covered(content, required_ids)
-        and has_manual_followup(content)
+        and accepted_followup_ready(content)
     )
 
 
 def open_task_labels(content: str, required_ids: list[str]) -> list[str]:
-    """未完成行，以及清单里有、表里没有的任务。"""
+    """未结束的行，以及清单里有、表里没有的任务。"""
     table = parse_implementation_table(content)
     labels: list[str] = []
     present: set[str] = set()
     if table is not None:
         for row in table.rows:
             present.add(row.task_id)
-            if row.status != "done":
+            if not _row_closed(row):
                 labels.append(f"{row.task_id}（{row.status}）")
     for task_id in required_ids:
         if task_id not in present:
             labels.append(f"{task_id}（表中缺失）")
     return labels
+
+
+def blocked_task_lines(content: str) -> list[str]:
+    table = parse_implementation_table(content)
+    if table is None:
+        return []
+    lines: list[str] = []
+    for row in table.rows:
+        if row.status != "blocked":
+            continue
+        reason = row.note.strip() or "（备注里没有原因）"
+        lines.append(f"{row.task_id}：{reason}")
+    return lines
 
 
 def _strip_workflow_status(content: str) -> str:
@@ -196,6 +232,8 @@ def _normalize_status(cell: str) -> str:
         return "doing"
     if token in _BLOCKED:
         return "blocked"
+    if token in _ACCEPTED:
+        return "accepted"
     if token in _PENDING:
         return "pending"
     return "pending" if not token else token

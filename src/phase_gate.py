@@ -16,7 +16,8 @@ from .parsers.clarification_parser import parse_clarification_checklist
 from .parsers.requirement_parser import parse_requirement_metadata
 from .parsers.implementation_parser import (
     ImplementationTable,
-    has_manual_followup,
+    accepted_followup_ready,
+    blocked_task_lines,
     implementation_settled,
     open_task_labels,
     parse_implementation_table,
@@ -383,10 +384,10 @@ def _validate_agent_done_approval(content: str, cfg: PhaseConfig) -> bool:
 
 
 def _validate_implementation_final(content: str, cfg: PhaseConfig) -> bool:
-    """实现定稿：approval 为 approved，进度表每行 done，且有人工后续事项。"""
+    """实现定稿：approval 为 approved，进度表每行已结束，accepted 已写入人工后续事项。"""
     if not _validate_agent_done_approval(content, cfg):
         return False
-    return table_rows_all_done(content) and has_manual_followup(content)
+    return table_rows_all_done(content) and accepted_followup_ready(content)
 
 
 def _validate_test_report_final(content: str, cfg: PhaseConfig) -> bool:
@@ -514,22 +515,28 @@ def _resolve_implement_resume(docs_dir: Path, state: DevWorkflowState) -> PhaseR
     approval = read_approval_status(content, "implementation_approval")
     settled = implementation_settled(content, required)
     tasks_ready = table_rows_all_done(content) and tasks_covered(content, required)
+    blocked = blocked_task_lines(content)
+    open_items = open_task_labels(content, required)
+    actionable = [item for item in open_items if "（blocked）" not in item]
     if approval == "approved" and settled:
         stage = "done"
     elif approval == "approved":
         stage = "repair"
+    elif blocked and not actionable:
+        stage = "await_user"
     elif not tasks_ready:
         stage = "execute"
     else:
         stage = "finalize"
 
-    open_items = open_task_labels(content, required)
     return PhaseResumeHint(
         stage=stage,
         pending_count=len(open_items),
         output_label=label,
         auto=auto,
-        detail=_implement_resume_inject(stage, label, table, open_items),
+        detail=_implement_resume_inject(
+            stage, label, table, open_items, blocked, auto=auto
+        ),
     )
 
 
@@ -538,37 +545,71 @@ def _implement_resume_inject(
     label: str,
     table: ImplementationTable | None,
     open_items: list[str],
+    blocked: list[str],
+    *,
+    auto: bool,
 ) -> str:
     done = _fmt_class_names(table.ids("done") if table is not None else [])
+    accepted = _fmt_class_names(table.ids("accepted") if table is not None else [])
     pending = _fmt_class_names(open_items)
+    blocked_text = _fmt_class_names(blocked)
     if stage == "done":
         lines = [
-            f"> **断点续跑（引擎判定）**：`{label}` 已定稿，实现进度表全部为 done，且已有人工后续事项。",
+            f"> **断点续跑（引擎判定）**：`{label}` 已定稿，实现进度表中的任务都已结束，且人工后续事项已齐。",
             "> **禁止**重写已完成任务的代码，**禁止**改表。本节点已完成，直接结束。",
         ]
     elif stage == "repair":
         lines = [
-            f"> **断点续跑（引擎判定）**：`{label}` 的 approval 已是 approved，但实现进度表未全部 done，"
-            "或任务清单里的任务还没对齐，或缺少 `## 人工后续事项`。",
-            f"> 已 done 的任务：{done}。**禁止**重做这些任务。",
-            f"> 未完成：{pending}。",
-            "> 补齐进度表；没有人工后续事项就写「无」。approval 保持 `approved`。",
+            f"> **断点续跑（引擎判定）**：`{label}` 的 approval 已是 approved，但进度表仍有未结束任务，"
+            "或 accepted 没有写进 `## 人工后续事项`。",
+            f"> 已 done 的任务：{done}。用户已同意跳过的任务：{accepted}。**禁止**重做这些任务。",
+            f"> 未结束：{pending}。",
+            "> `blocked` 在用户选定人工介入或当前不做之前不能改成 `accepted`。补齐后再保持 `approved`。",
         ]
+    elif stage == "await_user":
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 里还有 `blocked` 任务，门禁不会放行。",
+            f"> 阻塞任务：{blocked_text}。",
+            f"> 已 done 的任务：{done}。**禁止**重做。",
+        ]
+        if auto:
+            lines.append(
+                "> 无人值守不能代替用户选择。**禁止**把 `blocked` 改成 `accepted`，**禁止**写 `approved`。"
+            )
+        else:
+            lines.extend(
+                [
+                    "> **立刻向用户说明**每条阻塞：哪条任务停住、为什么现在不能在这次做完、因此哪段不会落地。",
+                    "> 用完整句子讲原因，禁止只说「环境问题」「命令找不到」「做不了」。",
+                    "> 请用户二选一：人工介入，或确认当前不做。两种选择都放行。",
+                    "> 用户选定后，才把对应行改成 `accepted`，备注写成「人工介入：…」或「当前不做：…」，并把同一句写进 `## 人工后续事项`。",
+                    "> 用户没选之前禁止改成 `accepted`，禁止写 `approved`。",
+                ]
+            )
     elif stage == "finalize":
         lines = [
-            f"> **断点续跑（引擎判定）**：`{label}` 的实现进度表已全部 done，且与任务清单对齐。",
-            f"> 已 done 的任务：{done}。**禁止**重写这些任务的代码，**禁止**把状态改回去。",
-            "> **立即收尾**：确认 `## 人工后续事项` 已写明可执行条目，没有则写「无」；"
-            "把 `implementation_approval.status` 写成 `approved`。",
+            f"> **断点续跑（引擎判定）**：`{label}` 的任务都已结束（`done`，或用户已选人工介入 / 当前不做的 `accepted`）。",
+            f"> 已 done：{done}。已由用户决定：{accepted}。**禁止**重写这些任务的代码。",
+            "> **立即收尾**：`accepted` 的原因必须出现在 `## 人工后续事项`；没有要人接手的事就写「无」。",
+            "> 然后把 `implementation_approval.status` 写成 `approved`。",
         ]
     else:
         lines = [
             f"> **断点续跑（引擎判定）**：`{label}` 的编码还没完成。续跑只看实现进度表。",
             f"> 已 done 的任务：{done}。**禁止**重做，**禁止**改这些行的状态。",
-            f"> 未完成：{pending}。从第一条未完成任务继续。",
-            "> 开始做某条时把状态改成 `doing`（同时只允许一行 doing）；做完立刻改成 `done` 并写下变更文件，再做下一条。",
-            "> 全部 done 之前禁止写 `approved`。",
+            f"> 未结束：{pending}。从还没做完、且不是 `blocked` 的任务继续。",
+            "> 开始做某条时把状态改成 `doing`（同时只允许一行 doing）；做完立刻改成 `done` 并写下变更文件。",
         ]
+        if blocked:
+            lines.append(f"> 另有 `blocked` 任务：{blocked_text}。")
+            if auto:
+                lines.append("> 无人值守不能代替用户选择，这些行保持 `blocked`，不要写 `approved`。")
+            else:
+                lines.append(
+                    "> 这些 `blocked` 先向用户讲清原因，请其选择人工介入或当前不做。选定后再改成 `accepted`。没选之前不要写 `approved`。"
+                )
+        else:
+            lines.append("> 还有 `pending`、`doing` 或 `blocked` 时禁止写 `approved`。")
     return "\n".join(lines) + "\n"
 
 
