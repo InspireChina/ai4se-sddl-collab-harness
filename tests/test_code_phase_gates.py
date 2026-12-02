@@ -11,6 +11,19 @@ from src.router import _clamp_code_target
 
 def _body(block: str, *, approved: bool) -> str:
     status = "approved" if approved else "pending"
+    progress = ""
+    if block == "implementation_approval":
+        progress = """
+## 实现进度表
+
+| 任务 | 状态 | 变更文件 | 备注 |
+|------|------|----------|------|
+| TASK1 | done | src/Order.java | |
+
+## 人工后续事项
+
+无
+"""
     return f"""# Report
 
 ## Summary
@@ -18,7 +31,7 @@ done enough lines for gate
 
 ## Details
 more detail here for length
-
+{progress}
 ```yaml {block}
 status: {status}
 confirmed_at: "2026-01-01T00:00:00Z"
