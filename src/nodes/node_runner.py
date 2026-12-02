@@ -1145,7 +1145,7 @@ class NodeRunner:
             "requirement": requirement_ref,
             "project_root": str(self.project_root),
             "app_root": str(app_root),
-            # 相对本提示词所在 temp-prompts/；Agent 按提示词目录解析
+            # 相对本提示词文件所在目录（temp-prompts/ 或 temp-prompts/change-vN/）
             "project_docs_dir": docs_rel(project_docs),
             "docs_dir": docs_rel(docs_dir),
             "output_path": hint(node_cfg.output_file),

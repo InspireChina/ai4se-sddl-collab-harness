@@ -68,13 +68,14 @@ def launch_read_prompt(
     cwd: str | Path | None = None,
     extra: str = "",
 ) -> str:
-    # 路径相对 Agent cwd（业务根）；提示词正文内其它文档路径则相对本文件所在 temp-prompts/
+    # 启动指令里的文件路径相对 Agent cwd；提示词正文内的文档路径相对该提示词文件所在目录
     path = (display_path or prompt_display_path(prompt_file, cwd)).replace("\\", "/")
     parts = [
         "Read and follow ALL instructions in this file using your read tool "
         f"(do NOT use @ to inline it):\n{path}",
-        "Paths listed inside that prompt file are relative to the prompt file's "
-        "directory (temp-prompts/), not to the shell cwd.",
+        "Paths listed inside that prompt file are relative to the directory of "
+        "that prompt file. Count ../ upward from that directory. Do not treat "
+        "temp-prompts/ as a fixed root, and do not resolve paths from the shell cwd.",
     ]
     extra = extra.strip()
     if extra:

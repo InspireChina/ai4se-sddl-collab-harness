@@ -184,12 +184,12 @@ nodes:
     plan/                       # 计划、用例报告 + attachments/
     task/                       # 任务
     code/                       # 实现 / 测试 / review / 提交
-    temp-prompts/               # 运行时提示词（相对此目录解析文档路径）
+    temp-prompts/               # 运行时提示词；路径相对该提示词文件所在目录（reopen 在 change-vN/）
 ```
 
 ### 使用与规范（简）
 
-- **读提示词里的文档路径**：相对 `temp-prompts/`，不要相对终端 cwd。
+- **读提示词里的文档路径**：相对正在读的那份提示词文件所在目录（reopen 时是 `temp-prompts/change-vN/`），`../` 从该目录往上数。不要相对终端 cwd，也不要把 `temp-prompts/` 当成固定起点。
 - **产出正文互引**：相对该正文文件所在目录；禁止本机绝对路径。
 - **改规则**：写回 `common_extend_rules/` 或 `repos/.../extend_rules/`。
 - **禁止**把 `spec/` 文档产出 commit 进业务仓库。
