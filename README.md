@@ -166,6 +166,12 @@ nodes:
 
 **硬约束**：只写 change 文件并准备命令，**禁止**在当前 AI session 里执行 `sddl reopen`。详见 [§7](#7-验收前变更-reopen)。
 
+### 4.3 `run-automated-tests`
+
+**作用**：读测试用例，按项目文档目录里的运行清单逐条验证，给出跳过 / 成功 / 失败、原因和证据。
+
+清单固定为 `<project_docs_dir>/common/test-runtime.md`。只要求文件存在，内容以清单原文为准（启动方式、入口、配置中心、数据库等只是建议）。给了需求名时，到该需求 `plan/` 里读 `git_branch` 作为开发分支。文件读不到就停止，不猜环境。
+
 ---
 
 ## 5. 公共文档
@@ -175,6 +181,7 @@ nodes:
 ```text
 <project_docs_dir>/
   origin_requirements/          # 原始需求
+  common/test-runtime.md        # 自动化测试运行清单（团队自建；读不到则不跑）
   common_extend_rules/          # 公共扩展规则
   repos/<仓库名>/extend_rules/  # 仓库扩展规则
   spec/<需求名>/

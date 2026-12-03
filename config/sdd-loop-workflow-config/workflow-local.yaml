@@ -11,6 +11,7 @@
 #       plan/                          计划、用例
 #       task/                          任务
 #       code/                          实现、测试、评审、提交
+#     common/test-runtime.md              自动化测试运行清单；由团队初始化，没有则不跑用例
 #     common_extend_rules/               公共扩展规则，与 repos 平级；按需读取
 #     repos/<仓库名>/extend_rules/       该仓库的扩展规则；做该仓库时再读
 project_docs_dir: ""

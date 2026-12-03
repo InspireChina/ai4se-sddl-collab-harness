@@ -18,7 +18,7 @@ import yaml
 
 SKILL_NAME = "start-workflow"
 # init 时一并安装到各 Agent skills 目录
-INSTALL_SKILL_NAMES = ("start-workflow", "reopen-workflow")
+INSTALL_SKILL_NAMES = ("start-workflow", "reopen-workflow", "run-automated-tests")
 APP_CONFIG_DIR_NAME = "sdd-loop-workflow-config"
 AI_RULES_SUBDIR = "ai-rules"
 APP_WORKFLOW_CONFIG_FILENAME = "workflow-local.yaml"
@@ -316,7 +316,7 @@ def command_init(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="sddl init",
         description=(
-            "安装 start-workflow skill，并同步业务根 sdd-loop-workflow-config。"
+            "安装内置 skill，并同步业务根 sdd-loop-workflow-config。"
             "并记录 project_docs_dir 地址"
         ),
     )
