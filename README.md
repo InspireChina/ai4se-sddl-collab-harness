@@ -170,7 +170,7 @@ nodes:
 
 **作用**：读测试用例，按项目文档目录里的运行清单逐条验证，给出跳过 / 成功 / 失败、原因和证据。
 
-清单固定为 `<project_docs_dir>/common/test-runtime.md`。只要求文件存在，内容以清单原文为准（启动方式、入口、配置中心、数据库等只是建议）。给了需求名时，到该需求 `plan/` 里读 `git_branch` 作为开发分支。文件读不到就停止，不猜环境。
+清单固定为 `<project_docs_dir>/common/test-runtime.md`，其中必须有「执行用例环境」。只读这一版块判断能不能按用例执行：写清了执行方式（本地起前后端、本地只起前端直连 dev/test/uat，或直接在这些环境上验证）和对应入口才跑；版块缺失、写明不可用或没有入口就停止，不探端口、不猜环境。其余内容仍以清单原文为准。测试节点始终按仓库现有实践写单测或集成测试；这一版块看得出环境可用时，再按本 skill 额外执行用例，结果写入测试报告的用例结果表。从测试节点进来时，清单和 spec 路径相对该节点提示词文件所在目录（`temp-prompts/`，reopen 时为 `temp-prompts/change-vN/`）。给了需求名时，到该需求 `plan/` 里读 `git_branch` 作为开发分支。
 
 ---
 
@@ -181,7 +181,7 @@ nodes:
 ```text
 <project_docs_dir>/
   origin_requirements/          # 原始需求
-  common/test-runtime.md        # 自动化测试运行清单（团队自建；读不到则不跑）
+  common/test-runtime.md        # 自动化测试运行清单（须含「执行用例环境」；看不出环境可用则不按用例跑）
   common_extend_rules/          # 公共扩展规则
   repos/<仓库名>/extend_rules/  # 仓库扩展规则
   spec/<需求名>/
