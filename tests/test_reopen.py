@@ -165,6 +165,9 @@ def test_reopen_keeps_normal_prompt_and_inject() -> None:
     assert "reopen_impact.reviewed_changes" in text or "reviewed_changes" in text
     assert "禁止一味追加" in text
     assert "就地改" in text or "原文位置" in text
+    assert "计划节点例外" in text
+    assert "plan_approval" in text
+    assert "即使澄清清单没有 pending" in text
 
 
 def test_requirements_logical_name_always_baseline() -> None:
@@ -183,6 +186,53 @@ def test_reopen_impact_none_gate(tmp_path: Path) -> None:
     state = {"run_mode": "reopen", "auto": False}
     assert reopen_impact_is_none(path.read_text(encoding="utf-8"))
     assert phase_complete(tmp_path, "analyze_requirements", state)
+
+
+def test_reopen_plan_still_needs_approval_without_clarification(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    body = "\n".join(
+        [
+            "# 计划",
+            "",
+            "## 方案",
+            "登录失败时展示明确文案，足够长的计划正文用于通过门禁。" * 8,
+            "",
+            "```yaml plan_metadata",
+            "delivery_role: backend",
+            "delivery_blocks:",
+            "  - backend",
+            "role_basis: 只改接口",
+            "involved_repos:",
+            "  - api",
+            "```",
+            "",
+            "```yaml clarification_checklist",
+            "all_resolved: true",
+            "pending_count: 0",
+            "items: []",
+            "```",
+            "",
+            "```yaml plan_approval",
+            "status: pending",
+            'confirmed_at: ""',
+            'user_note: ""',
+            "```",
+            "",
+            "```yaml reopen_impact",
+            "impact: none",
+            "summary: 方案未改",
+            "touched_anchors: []",
+            "```",
+            "",
+        ]
+    )
+    path = plan / "02-plan-backend.md"
+    path.write_text(body, encoding="utf-8")
+    state = {"run_mode": "reopen", "auto": False, "delivery_role": "backend"}
+    assert not phase_complete(tmp_path, "plan_session", state)
+    path.write_text(body.replace("status: pending", "status: approved", 1), encoding="utf-8")
+    assert phase_complete(tmp_path, "plan_session", state)
 
 
 def test_upstream_reopen_impact(tmp_path: Path) -> None:

@@ -702,8 +702,8 @@ def phase_complete(docs_dir: Path, node_id: str, state: DevWorkflowState) -> boo
     # --auto：内容就绪即过门禁，不等人写 approved
     if state.get("auto"):
         return True
-    # reopen：无影响或无需澄清时允许直接过门禁（状态仍须由节点写成 approved）
-    if str(state.get("run_mode") or "") == "reopen":
+    # reopen：无影响且无需澄清时允许直接过门禁。计划除外，即使无澄清也要 plan_approval=approved。
+    if str(state.get("run_mode") or "") == "reopen" and node_id != "plan_session":
         from .reopen import reopen_impact_is_none
 
         final_path = _stage_file(docs_dir, node_id, state)

@@ -601,6 +601,7 @@ class NodeRunner:
 
                     if (
                         cfg.requires_approval
+                        and node_id != "plan_session"
                         and not updates.get(state_key)
                         and reopen_impact_is_none(final_content)
                     ):
