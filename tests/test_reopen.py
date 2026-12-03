@@ -22,6 +22,8 @@ from src.reopen import (
     reopen_inject_path,
     reset_all_stage_approvals,
     reset_downstream_approvals,
+    reset_requirements_if_unreviewed,
+    reset_unreviewed_role_approvals,
     resolve_reopen_start,
     resolve_reopen_target,
     update_change_progress,
@@ -267,6 +269,96 @@ def test_reset_all_stage_approvals(tmp_path: Path) -> None:
     assert len(touched) >= 2
     assert "status: pending" in req_file.read_text(encoding="utf-8")
     assert "status: pending" in plan_file.read_text(encoding="utf-8")
+
+
+def _approved_block(name: str) -> str:
+    return "\n".join(
+        [
+            f"# {name}",
+            "",
+            f"```yaml {name}",
+            "status: approved",
+            "confirmed_at: 2026-01-01T00:00:00",
+            "user_note: ok",
+            "```",
+            "",
+        ]
+    )
+
+
+def test_reopen_start_only_resets_requirements(tmp_path: Path) -> None:
+    req = tmp_path / "requirements"
+    req.mkdir()
+    req_file = req / "01-requirements.md"
+    req_file.write_text(_approved_block("requirement_approval"), encoding="utf-8")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    frontend = plan / "02-plan-front.md"
+    backend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    frontend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+
+    touched = reset_requirements_if_unreviewed(tmp_path, "changes/change-v2.md")
+    assert touched == [str(req_file)]
+    assert "status: pending" in req_file.read_text(encoding="utf-8")
+    assert "status: approved" in backend.read_text(encoding="utf-8")
+    assert "status: approved" in frontend.read_text(encoding="utf-8")
+
+
+def test_intent_resets_only_matching_role(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    frontend = plan / "02-plan-front.md"
+    backend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    frontend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    task = tmp_path / "task"
+    task.mkdir()
+    tasks = task / "03-tasks-backend.md"
+    tasks.write_text(_approved_block("tasks_approval"), encoding="utf-8")
+
+    touched = reset_unreviewed_role_approvals(tmp_path, "backend", "changes/change-v2.md")
+    assert str(backend) in touched
+    assert str(tasks) in touched
+    assert str(frontend) not in touched
+    assert "status: pending" in backend.read_text(encoding="utf-8")
+    assert "status: pending" in tasks.read_text(encoding="utf-8")
+    assert "status: approved" in frontend.read_text(encoding="utf-8")
+
+
+def test_intent_both_resets_backend_and_front(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    frontend = plan / "02-plan-front.md"
+    both = plan / "02-plan-all.md"
+    backend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    frontend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    both.write_text(_approved_block("plan_approval"), encoding="utf-8")
+
+    touched = reset_unreviewed_role_approvals(tmp_path, "both", "changes/change-v2.md")
+    assert set(touched) == {str(backend), str(frontend), str(both)}
+    assert "status: pending" in backend.read_text(encoding="utf-8")
+    assert "status: pending" in frontend.read_text(encoding="utf-8")
+    assert "status: pending" in both.read_text(encoding="utf-8")
+
+
+def test_intent_reset_skips_role_docs_already_reviewed(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    body = _approved_block("plan_approval")
+    body += "\n```yaml reopen_impact\nimpact: none\nsummary: ok\nreviewed_changes:\n  - changes/change-v2.md\n```\n"
+    backend.write_text(body, encoding="utf-8")
+    task = tmp_path / "task"
+    task.mkdir()
+    tasks = task / "03-tasks-backend.md"
+    tasks.write_text(_approved_block("tasks_approval"), encoding="utf-8")
+
+    touched = reset_unreviewed_role_approvals(tmp_path, "backend", "changes/change-v2.md")
+    assert touched == []
+    assert "status: approved" in backend.read_text(encoding="utf-8")
+    assert "status: approved" in tasks.read_text(encoding="utf-8")
 
 
 def test_reopen_only_when_prior_stage_docs_exist(tmp_path: Path) -> None:

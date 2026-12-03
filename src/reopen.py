@@ -490,17 +490,24 @@ def _collect_stage_paths(docs_dir: Path, node_id: str, role: str = "") -> list[P
         return []
     paths: list[Path] = []
     if cfg.final_file in ROLE_SCOPED_OUTPUTS:
-        if role in ("backend", "frontend", "both"):
+        # both 不是只认 -all：磁盘上往往是 -backend 和 -front，已有的都要算上。
+        if role == "both" or role not in ("backend", "frontend"):
+            paths.extend(list_role_outputs(docs_dir, cfg.final_file))
+        else:
             found = find_output(docs_dir, cfg.final_file, role)
             if found:
                 paths.append(found)
-        else:
-            paths.extend(list_role_outputs(docs_dir, cfg.final_file))
     else:
         found = find_output(docs_dir, cfg.final_file)
         if found:
             paths.append(found)
     return paths
+
+
+# 需求文档不按角色拆。其余阶段在意图确认后再按 delivery_role 打回。
+_POST_INTENT_NODES = tuple(
+    node_id for node_id in REOPEN_CASCADE if node_id != "analyze_requirements"
+)
 
 
 def reset_downstream_approvals(
@@ -512,40 +519,120 @@ def reset_downstream_approvals(
     except ValueError:
         idx = -1
     targets = REOPEN_CASCADE[idx + 1 :]
-    touched: list[str] = []
-    for node_id in targets:
+    return _reset_nodes_pending(
+        docs_dir,
+        targets,
+        role=role,
+        log_prefix=f"reopen：节点 {after_node} 有改动 →",
+    )
+
+
+def reset_stage_approvals(
+    docs_dir: Path,
+    *,
+    role: str = "",
+    node_ids: tuple[str, ...] | None = None,
+) -> list[str]:
+    """把指定节点已有阶段文档的 approval 打回 pending。
+
+    ``role`` 为空或 ``both`` 时，已有的 ``-backend`` / ``-front`` / ``-all`` 都会改。
+    ``backend`` / ``frontend`` 只改该角色自己的文件。
+    需求、用例这类不按角色拆的文件不受 role 过滤。
+    """
+    targets = node_ids if node_ids is not None else REOPEN_CASCADE
+    return _reset_nodes_pending(docs_dir, targets, role=role, log_prefix="reopen：")
+
+
+def reset_all_stage_approvals(docs_dir: Path) -> list[str]:
+    """全部阶段、全部角色打回 pending。reopen 启动不再直接调用。"""
+    return reset_stage_approvals(docs_dir, role="")
+
+
+def reset_requirements_approval(docs_dir: Path) -> list[str]:
+    """从需求分析起跑时，只把 ``01-requirements.md`` 打回 pending。"""
+    return reset_stage_approvals(docs_dir, node_ids=("analyze_requirements",))
+
+
+def reset_requirements_if_unreviewed(docs_dir: Path, change_ref: str) -> list[str]:
+    """需求分析还没复核过本轮 change 时，才把需求文档打回 pending。"""
+    if change_ref.strip():
+        for path in _collect_stage_paths(docs_dir, "analyze_requirements", ""):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if content_has_reviewed(text, change_ref):
+                return []
+    return reset_requirements_approval(docs_dir)
+
+
+def approval_state_keys_after_intent() -> list[str]:
+    """意图确认后会被打回的阶段，对应的 state 标记。"""
+    keys: list[str] = []
+    for node_id in _POST_INTENT_NODES:
         cfg = PHASE_CONFIGS.get(node_id)
-        if not cfg:
-            continue
+        if cfg and cfg.approval_state_key:
+            keys.append(cfg.approval_state_key)
+    return keys
+
+
+def role_stage_docs_reviewed(docs_dir: Path, role: str, change_ref: str) -> bool:
+    """该角色在需求之后的阶段文档里，是否已经复核过本轮 change。"""
+    if role not in ("backend", "frontend", "both") or not change_ref.strip():
+        return False
+    for node_id in _POST_INTENT_NODES:
         for path in _collect_stage_paths(docs_dir, node_id, role):
             try:
                 text = path.read_text(encoding="utf-8")
             except OSError:
                 continue
-            approval = parse_approval(text, cfg.approval_block)
-            if approval.status == "pending" or not approval.is_approved:
-                continue
-            new_text = _set_approval_pending(text, cfg.approval_block)
-            if new_text != text:
-                path.write_text(new_text, encoding="utf-8")
-                touched.append(str(path))
-                logger.info(
-                    "reopen：节点 %s 有改动 → 下游 %s 的 %s → pending",
-                    after_node,
-                    path.name,
-                    cfg.approval_block,
-                )
+            if content_has_reviewed(text, change_ref):
+                return True
+    return False
+
+
+def reset_unreviewed_role_approvals(
+    docs_dir: Path, role: str, change_ref: str
+) -> list[str]:
+    """意图已确认后：只把该角色、且本轮还没复核过的阶段 md 打回 pending。
+
+    需求文档不在这里改。已经记过本轮 ``reviewed_changes`` 的角色文档保持原审批，
+    避免续跑把做过的阶段重新打回。
+    """
+    if role not in ("backend", "frontend", "both"):
+        return []
+    if role_stage_docs_reviewed(docs_dir, role, change_ref):
+        logger.info(
+            "reopen：角色 %s 的阶段文档已复核 %s，不再整批打回 pending",
+            role,
+            change_ref,
+        )
+        return []
+    touched = reset_stage_approvals(
+        docs_dir, role=role, node_ids=_POST_INTENT_NODES
+    )
+    if touched:
+        logger.info(
+            "reopen：意图角色 %s，已将 %d 个对应阶段文档 approval → pending",
+            role,
+            len(touched),
+        )
     return touched
 
 
-def reset_all_stage_approvals(docs_dir: Path) -> list[str]:
-    """reopen 首次启动时：把所有已存在阶段文档的 approval 一律打回 pending。"""
+def _reset_nodes_pending(
+    docs_dir: Path,
+    node_ids: tuple[str, ...] | list[str],
+    *,
+    role: str,
+    log_prefix: str,
+) -> list[str]:
     touched: list[str] = []
-    for node_id in REOPEN_CASCADE:
+    for node_id in node_ids:
         cfg = PHASE_CONFIGS.get(node_id)
         if not cfg or not cfg.approval_block:
             continue
-        for path in _collect_stage_paths(docs_dir, node_id, role=""):
+        for path in _collect_stage_paths(docs_dir, node_id, role):
             try:
                 text = path.read_text(encoding="utf-8")
             except OSError:
@@ -553,17 +640,19 @@ def reset_all_stage_approvals(docs_dir: Path) -> list[str]:
             if cfg.approval_block not in text:
                 continue
             approval = parse_approval(text, cfg.approval_block)
-            if approval.status == "pending":
+            if approval.status == "pending" or not approval.is_approved:
                 continue
             new_text = _set_approval_pending(text, cfg.approval_block)
-            if new_text != text:
-                path.write_text(new_text, encoding="utf-8")
-                touched.append(str(path))
-                logger.info(
-                    "reopen 启动：%s 的 %s → pending",
-                    path.name,
-                    cfg.approval_block,
-                )
+            if new_text == text:
+                continue
+            path.write_text(new_text, encoding="utf-8")
+            touched.append(str(path))
+            logger.info(
+                "%s %s 的 %s → pending",
+                log_prefix,
+                path.name,
+                cfg.approval_block,
+            )
     return touched
 
 
@@ -572,7 +661,7 @@ class ReopenStartPlan:
     """根据各节点 md 的 reviewed_changes 决定本次 reopen 从哪开始。"""
 
     start_node: str
-    fresh: bool  # True=尚无任何节点复核过本 change：全量 pending
+    fresh: bool  # True=尚无任何节点复核过本 change
     last_node: str = ""  # 仅作日志：已复核到的最后一个节点
     note: str = ""
 

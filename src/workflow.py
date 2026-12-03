@@ -22,7 +22,10 @@ from .requirement_dir import (
     save_original_requirement,
 )
 from .reopen import (
-    reset_all_stage_approvals,
+    approval_state_keys_after_intent,
+    change_doc_ref,
+    reset_requirements_if_unreviewed,
+    reset_unreviewed_role_approvals,
     resolve_reopen_start,
     resolve_reopen_target,
     update_change_progress,
@@ -357,6 +360,8 @@ class DevWorkflow:
 
         reopen_target = None
         reopen_plan = None
+        requirements_reset = False
+        role_reset = False
         if reopen:
             reopen_target = resolve_reopen_target(docs_path)
             requirement = reopen_target.path.read_text(encoding="utf-8")
@@ -454,20 +459,38 @@ class DevWorkflow:
                     "resume_from_node": start_node,
                 }
             )
-            if reopen_plan.fresh:
-                # 本 change 首次开跑：已有阶段 md 一律 pending，强制全链路再检
-                touched = reset_all_stage_approvals(docs_path)
-                if touched:
+            change_ref = change_doc_ref(reopen_target.logical_name)
+            # 从需求分析起跑才先动 requirements.md。角色文档等意图结果出来再改。
+            requirements_reset = False
+            if start_node == "analyze_requirements":
+                req_touched = reset_requirements_if_unreviewed(docs_path, change_ref)
+                requirements_reset = bool(req_touched)
+                if req_touched:
                     logger.info(
-                        "reopen 首次启动：已将 %d 个阶段文档 approval → pending",
-                        len(touched),
+                        "reopen 从需求分析起跑：仅 %s approval → pending",
+                        ", ".join(Path(p).name for p in req_touched),
                     )
+            role_reset = False
+            if cached_role in ("backend", "frontend", "both"):
+                # 本地意图缓存就是已经结束的识别结果，不必再跑一遍节点
+                role_touched = reset_unreviewed_role_approvals(
+                    docs_path, cached_role, change_ref
+                )
+                role_reset = bool(role_touched)
+            elif start_node == "analyze_requirements":
+                logger.info(
+                    "reopen：角色未定，前后端阶段文档等 identify_intent 结束后再按角色打回 pending"
+                )
+            if reopen_plan.fresh:
                 update_change_progress(
                     reopen_target.path,
                     status="in_progress",
                     last_node="",
                     all_docs_updated=False,
-                    note="reopen started; all existing stage approvals reset to pending",
+                    note=(
+                        "reopen started; requirements pending if restarting from analyze; "
+                        "role docs reset after intent"
+                    ),
                 )
             else:
                 # 续跑：保留已过节点的 approval / last_node，只标记仍在进行
@@ -491,18 +514,10 @@ class DevWorkflow:
             )
         restored = restore_state_from_docs(docs_path, role=cached_role, auto=auto)
         if reopen:
-            if reopen_plan is not None and reopen_plan.fresh:
-                # 首次：清掉 restore 的 approved，避免旧首轮状态短路
-                for key in (
-                    "requirement_approved",
-                    "plan_approved",
-                    "test_cases_approved",
-                    "tasks_approved",
-                    "implementation_approved",
-                    "test_report_approved",
-                    "ai_review_approved",
-                    "commit_approved",
-                ):
+            if requirements_reset:
+                restored.pop("requirement_approved", None)
+            if role_reset:
+                for key in approval_state_keys_after_intent():
                     restored.pop(key, None)
             # 续跑：保留 docs restore 的 approval，方便门禁判断已过阶段
             if reopen_target is not None:

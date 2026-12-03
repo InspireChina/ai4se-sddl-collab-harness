@@ -782,7 +782,7 @@ class NodeRunner:
             meta.involved_repos,
             branch,
         )
-        return {
+        updates: dict = {
             "current_node": node_cfg.node_id,
             "completed_nodes": [node_cfg.node_id],
             "delivery_role": meta.delivery_role,
@@ -794,6 +794,23 @@ class NodeRunner:
             "intent_approved": True,
             "last_error": None,
         }
+        if str((state or {}).get("run_mode") or "") == "reopen":
+            from ..reopen import (
+                approval_state_keys_after_intent,
+                reset_unreviewed_role_approvals,
+            )
+
+            change_ref = ""
+            refs = self._change_review_refs(state or {})
+            if refs:
+                change_ref = refs[0]
+            touched = reset_unreviewed_role_approvals(
+                docs_dir, meta.delivery_role, change_ref
+            )
+            if touched:
+                for key in approval_state_keys_after_intent():
+                    updates[key] = False
+        return updates
 
     def _build_completion_check(
         self,
