@@ -587,11 +587,12 @@ class NodeRunner:
                 # reopen 注入节点：无影响快过、patch 级联、进度
                 if str(state.get("run_mode") or "") == "reopen":
                     from ..reopen import (
-                        reopen_impact_is_none,
-                        reset_downstream_approvals,
-                        parse_reopen_impact,
-                        update_change_progress,
                         next_reopen_frontier_exhausted,
+                        parse_reopen_impact,
+                        reopen_impact_is_none,
+                        reopen_needs_user_confirm,
+                        reset_downstream_approvals,
+                        update_change_progress,
                     )
                     from ..parsers.clarification_parser import (
                         parse_clarification_checklist as _pcl,
@@ -601,7 +602,7 @@ class NodeRunner:
 
                     if (
                         cfg.requires_approval
-                        and node_id != "plan_session"
+                        and not reopen_needs_user_confirm(node_id)
                         and not updates.get(state_key)
                         and reopen_impact_is_none(final_content)
                     ):

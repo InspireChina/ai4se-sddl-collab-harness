@@ -976,24 +976,36 @@ def reopen_inject_path() -> str:
     return REOPEN_INJECT_PROMPT
 
 
+# 人工模式下即使无澄清也要用户确认后才写 approved。
+_REOPEN_USER_CONFIRM = {
+    "analyze_requirements": "requirement_approval",
+    "plan_session": "plan_approval",
+}
+
+
+def reopen_needs_user_confirm(node_id: str) -> bool:
+    return node_id in _REOPEN_USER_CONFIRM
+
+
 def reopen_gate_prompt_fields(node_id: str) -> dict[str, str]:
-    """按节点填 reopen 注入里的门禁句。计划节点不出现「无需澄清直接过门禁」。"""
-    if node_id == "plan_session":
+    """按节点填 reopen 注入里的门禁句。需求、计划不出现「无需澄清直接过门禁」。"""
+    block = _REOPEN_USER_CONFIRM.get(node_id)
+    if block:
         return {
             "reopen_gate_banner": (
                 "人工模式下，即使澄清清单没有 pending、change 已写死不必再提问，"
-                "也必须向用户展示方案要点（本轮改了什么；没改则说明未改），"
-                "用户明确确认后才能把 `plan_approval` 写成 `approved`。"
+                "也必须向用户展示本轮改了什么（没改则说明未改），"
+                f"用户明确确认后才能把 `{block}` 写成 `approved`。"
                 "`--auto` 仍按无人值守提示直接写 `approved`。"
             ),
             "reopen_edit_steps": (
                 "   - 本节点不受影响 → 正文不动，写 `reopen_impact.impact: none`。"
-                "`plan_approval` 保持 `pending`，向用户说明方案未改，等人确认后再写 `approved`。\n"
+                f"`{block}` 保持 `pending`，向用户说明未改，等人确认后再写 `approved`。\n"
                 "   - 有影响 → **只改相关几段**，写 `reopen_impact.impact: patch`。"
-                "改完后 `plan_approval` 仍保持 `pending`，展示改动要点，用户明确确认后才写 `approved`。"
+                f"改完后 `{block}` 仍保持 `pending`，展示改动要点，用户明确确认后才写 `approved`。"
             ),
             "reopen_conflict_note": (
-                "下方「须用户明确确认后才把 `plan_approval` 写成 `approved`」仍然有效。"
+                f"下方「须用户明确确认后才把 `{block}` 写成 `approved`」仍然有效。"
             ),
         }
     return {

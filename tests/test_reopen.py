@@ -168,13 +168,14 @@ def test_reopen_keeps_normal_prompt_and_inject() -> None:
     assert "就地改" in text or "原文位置" in text
     assert "{{reopen_gate_banner}}" in text
     assert "{{reopen_edit_steps}}" in text
-    plan_fields = reopen_gate_prompt_fields("plan_session")
-    plan_text = "\n".join(plan_fields.values())
+    plan_text = "\n".join(reopen_gate_prompt_fields("plan_session").values())
+    req_text = "\n".join(reopen_gate_prompt_fields("analyze_requirements").values())
     assert "plan_approval" in plan_text
+    assert "requirement_approval" in req_text
     assert "即使澄清清单没有 pending" in plan_text
-    assert "无需向用户澄清" not in plan_text
     assert "直接过门禁" not in plan_text
-    other_text = "\n".join(reopen_gate_prompt_fields("analyze_requirements").values())
+    assert "直接过门禁" not in req_text
+    other_text = "\n".join(reopen_gate_prompt_fields("split_tasks").values())
     assert "无需向用户澄清的，直接改完并过门禁" in other_text
 
 
@@ -193,6 +194,11 @@ def test_reopen_impact_none_gate(tmp_path: Path) -> None:
     path.write_text(_req_approved(impact="none"), encoding="utf-8")
     state = {"run_mode": "reopen", "auto": False}
     assert reopen_impact_is_none(path.read_text(encoding="utf-8"))
+    assert not phase_complete(tmp_path, "analyze_requirements", state)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("status: pending", "status: approved", 1),
+        encoding="utf-8",
+    )
     assert phase_complete(tmp_path, "analyze_requirements", state)
 
 
