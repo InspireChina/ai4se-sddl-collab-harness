@@ -189,7 +189,7 @@ class NodeRunner:
         context = self._build_context(node_cfg, state, docs_dir)
         prompt = self._render_prompt(prompt_template, context)
         if reopen:
-            prompt = self._with_reopen_inject(prompt, context)
+            prompt = self._with_reopen_inject(prompt, context, node_id)
         resume_hint = resolve_phase_resume(docs_dir, node_id, state)
         resume_inject = ""
         if resume_hint and resume_hint.stage != "fresh":
@@ -1099,17 +1099,23 @@ class NodeRunner:
         context = self._build_context(node_cfg, state, docs_dir)
         prompt = self._render_prompt(template, context)
         if reopen:
-            prompt = self._with_reopen_inject(prompt, context)
+            prompt = self._with_reopen_inject(prompt, context, node_id)
         resume_hint = resolve_phase_resume(docs_dir, node_id, state)
         if resume_hint and resume_hint.stage != "fresh":
             prompt = insert_resume_inject(prompt, resume_hint.inject_markdown)
         return prompt
 
-    def _with_reopen_inject(self, prompt: str, context: dict[str, str]) -> str:
-        """reopen：在普通/auto 提示词前注入共用片段；过渡说明写在 inject 末尾。"""
-        from ..reopen import reopen_inject_path
+    def _with_reopen_inject(
+        self, prompt: str, context: dict[str, str], node_id: str
+    ) -> str:
+        """reopen：在普通/auto 提示词前注入片段；门禁句按节点填，计划不含「直接过门禁」。"""
+        from ..reopen import reopen_gate_prompt_fields, reopen_inject_path
 
-        inject = self._render_prompt(self._load_prompt(reopen_inject_path()), context)
+        merged = {**context, **reopen_gate_prompt_fields(node_id)}
+        template = self._load_prompt(reopen_inject_path())
+        inject = self._render_prompt(template, merged)
+        # 门禁句里可能再带 {{final_output_path}} 一类占位，再渲染一遍
+        inject = self._render_prompt(inject, merged)
         # inject 末尾已含「以下是本节点常规阶段提示词」过渡段，直接拼接原提示词
         return inject.rstrip() + "\n\n" + prompt.lstrip()
 

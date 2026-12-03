@@ -18,6 +18,7 @@ from src.reopen import (
     parse_reviewed_changes,
     parse_reopen_target,
     reopen_applies_to_node,
+    reopen_gate_prompt_fields,
     reopen_impact_is_none,
     reopen_inject_path,
     reset_all_stage_approvals,
@@ -165,9 +166,16 @@ def test_reopen_keeps_normal_prompt_and_inject() -> None:
     assert "reopen_impact.reviewed_changes" in text or "reviewed_changes" in text
     assert "禁止一味追加" in text
     assert "就地改" in text or "原文位置" in text
-    assert "计划节点例外" in text
-    assert "plan_approval" in text
-    assert "即使澄清清单没有 pending" in text
+    assert "{{reopen_gate_banner}}" in text
+    assert "{{reopen_edit_steps}}" in text
+    plan_fields = reopen_gate_prompt_fields("plan_session")
+    plan_text = "\n".join(plan_fields.values())
+    assert "plan_approval" in plan_text
+    assert "即使澄清清单没有 pending" in plan_text
+    assert "无需向用户澄清" not in plan_text
+    assert "直接过门禁" not in plan_text
+    other_text = "\n".join(reopen_gate_prompt_fields("analyze_requirements").values())
+    assert "无需向用户澄清的，直接改完并过门禁" in other_text
 
 
 def test_requirements_logical_name_always_baseline() -> None:

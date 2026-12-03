@@ -976,6 +976,39 @@ def reopen_inject_path() -> str:
     return REOPEN_INJECT_PROMPT
 
 
+def reopen_gate_prompt_fields(node_id: str) -> dict[str, str]:
+    """按节点填 reopen 注入里的门禁句。计划节点不出现「无需澄清直接过门禁」。"""
+    if node_id == "plan_session":
+        return {
+            "reopen_gate_banner": (
+                "人工模式下，即使澄清清单没有 pending、change 已写死不必再提问，"
+                "也必须向用户展示方案要点（本轮改了什么；没改则说明未改），"
+                "用户明确确认后才能把 `plan_approval` 写成 `approved`。"
+                "`--auto` 仍按无人值守提示直接写 `approved`。"
+            ),
+            "reopen_edit_steps": (
+                "   - 本节点不受影响 → 正文不动，写 `reopen_impact.impact: none`。"
+                "`plan_approval` 保持 `pending`，向用户说明方案未改，等人确认后再写 `approved`。\n"
+                "   - 有影响 → **只改相关几段**，写 `reopen_impact.impact: patch`。"
+                "改完后 `plan_approval` 仍保持 `pending`，展示改动要点，用户明确确认后才写 `approved`。"
+            ),
+            "reopen_conflict_note": (
+                "下方「须用户明确确认后才把 `plan_approval` 写成 `approved`」仍然有效。"
+            ),
+        }
+    return {
+        "reopen_gate_banner": (
+            "`--auto` / 人工规则仍看原提示词；"
+            "**无需向用户澄清的，直接改完并过门禁，不要为确认而打断。**"
+        ),
+        "reopen_edit_steps": (
+            "   - 本节点不受影响 → 正文不动，写 `reopen_impact.impact: none`，无需澄清则直接过。\n"
+            "   - 有影响 → **只改相关几段**。无需再澄清则直接过门禁。"
+        ),
+        "reopen_conflict_note": "其他确认块在无需澄清时仍直接过门禁。",
+    }
+
+
 def format_reopen_impact_text(data: dict[str, Any], *, node_label: str = "") -> str:
     if not data:
         return "（上一节点未写 reopen_impact）"
