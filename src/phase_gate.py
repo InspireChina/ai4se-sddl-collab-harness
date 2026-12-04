@@ -464,9 +464,9 @@ def _verify_resume_inject(
         lines = [
             f"> **断点续跑（引擎判定）**：`{label}` 的测试报告表已全部 pass，置信度已有结论，approval 还不是 approved。",
             "> **禁止**再跑已 pass 的测试类，**禁止**重写测试报告表。",
-            "> **立即定稿**：补齐执行环境、验证循环摘要、用例追溯表、置信度评估、问题与建议；"
-            "用例结果表紧挨测试报告表，不要拆开；"
-            "进度保持 `complete`；把 `test_report_approval.status` 写成 `approved`。",
+            "> **立即定稿**：补齐执行环境、验证循环摘要、置信度评估、问题与建议。",
+            "> 这次按用例执行过，才写用例追溯表，并让用例结果表紧挨测试报告表。没按用例执行，不要补这两处。",
+            "> 进度保持 `complete`；把 `test_report_approval.status` 写成 `approved`。",
         ]
     else:
         lines = [
