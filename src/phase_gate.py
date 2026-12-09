@@ -717,15 +717,60 @@ def phase_complete(docs_dir: Path, node_id: str, state: DevWorkflowState) -> boo
     return phase_user_approved(docs_dir, node_id, state)
 
 
+def _change_ref_from_state(state: DevWorkflowState) -> str:
+    from .reopen import change_doc_ref
+
+    change_file = str((state.get("node_outputs") or {}).get("change_file") or "").strip()
+    ver = str(state.get("change_version") or "").strip()
+    change_name = Path(change_file).name if change_file else ""
+    if change_name:
+        return change_doc_ref(change_name)
+    if ver:
+        return change_doc_ref(ver)
+    return ""
+
+
+def design_test_cases_ready_for_plan(
+    docs_dir: Path, state: DevWorkflowState
+) -> bool:
+    """计划可收尾时用例侧条件。
+
+    首轮：用例报告已有 `test_cases_approval`（pending/approved）。
+    reopen 且磁盘已有用例：还须本轮 change 已写入 `reopen_impact.reviewed_changes`，
+    避免旧用例未对照变更就被当成就绪。
+    """
+    if not phase_content_ready(docs_dir, "design_test_cases", state):
+        return False
+    if str(state.get("run_mode") or "").strip().lower() != "reopen":
+        return True
+
+    from .reopen import content_has_reviewed, reopen_applies_to_node
+
+    if not reopen_applies_to_node(state, docs_dir, "design_test_cases"):
+        return True
+    change_ref = _change_ref_from_state(state)
+    if not change_ref:
+        return True
+    final_path = _stage_file(docs_dir, "design_test_cases", state)
+    if final_path is None or not final_path.is_file():
+        return False
+    try:
+        text = final_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return content_has_reviewed(text, change_ref)
+
+
 def plan_session_complete(docs_dir: Path, state: DevWorkflowState) -> bool:
     """计划会话结束：`02-plan.md` 已确认，且用例已写完。
 
     用例写完的标志是 `test_cases_approval` 为 `pending`（已经生成）或 `approved`。
     不要求人已经把用例改成 `approved`。
+    reopen 下已有用例时，还要本轮 change 已记入用例的 `reviewed_changes`。
     """
     if not phase_complete(docs_dir, "plan_session", state):
         return False
-    return phase_content_ready(docs_dir, "design_test_cases", state)
+    return design_test_cases_ready_for_plan(docs_dir, state)
 
 
 def requirements_complete(docs_dir: Path, state: DevWorkflowState) -> bool:

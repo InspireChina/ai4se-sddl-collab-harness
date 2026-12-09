@@ -56,6 +56,7 @@ from ..role_output import (
 )
 from ..phase_gate import (
     PHASE_CONFIGS,
+    design_test_cases_ready_for_plan,
     get_phase_config,
     insert_resume_inject,
     phase_complete,
@@ -975,7 +976,11 @@ class NodeRunner:
         output_path = write_output_path(
             docs_dir, node_cfg.output_file, str(state.get("delivery_role") or "")
         )
-        if not phase_content_ready(docs_dir, node_id, state):
+        ready = phase_content_ready(docs_dir, node_id, state)
+        if node_id == "design_test_cases":
+            # reopen 旧用例未对照本 change 前不算就绪，禁止在此盖 reviewed_changes
+            ready = design_test_cases_ready_for_plan(docs_dir, state)
+        if not ready:
             return {"last_error": f"{node_id} 产出未就绪（{output_path}）"}
 
         content = output_path.read_text(encoding="utf-8")
@@ -1055,10 +1060,8 @@ class NodeRunner:
             paths.append(output_path)
         for path in paths:
             write_reviewed_changes(path, review_refs)
-        if node_id == "plan_session":
-            tc = find_output(docs_dir, "02-test-cases.md", role_arg)
-            if tc is not None and tc.is_file():
-                write_reviewed_changes(tc, review_refs)
+        # 用例 reviewed_changes 只由 design_test_cases 采纳/定稿写入；
+        # 禁止 plan_session 顺带盖戳，否则 reopen 会把未对照变更的旧用例当成已复核。
 
     def _testcase_delegation_block(self, state: DevWorkflowState) -> str:
         docs_dir = self._resolve_docs_dir(state)
@@ -1072,7 +1075,8 @@ class NodeRunner:
             docs_dir, "02-test-cases.md", str(state.get("delivery_role") or "")
         )
         output_label = _prompt_rel_path(output_path, anchor)
-        if phase_content_ready(docs_dir, "design_test_cases", state):
+        # reopen 且已有用例、尚未复核本 change：不能 ready_note，须拉起带 inject 的 subagent
+        if design_test_cases_ready_for_plan(docs_dir, state):
             return testcase_ready_note(output_label)
 
         tool_name = self.workflow_config.nodes["plan_session"].tool
@@ -1085,8 +1089,16 @@ class NodeRunner:
             temp_subdir=temp_subdir,
         )
         prompt_rel = _prompt_rel_path(prompt_file, Path(agent_cwd))
+        reopen_ref = ""
+        if str(state.get("run_mode") or "").strip().lower() == "reopen":
+            refs = self._change_review_refs(state)
+            reopen_ref = refs[0] if refs else ""
         return testcase_delegation(
-            tool_name, prompt_file, output_label, prompt_display=prompt_rel
+            tool_name,
+            prompt_file,
+            output_label,
+            prompt_display=prompt_rel,
+            reopen_change_ref=reopen_ref,
         )
 
     def _render_node_prompt(self, node_id: str, state: DevWorkflowState) -> str:

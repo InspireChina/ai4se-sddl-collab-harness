@@ -8,6 +8,7 @@ from langgraph.graph import END, StateGraph
 from .config_loader import load_workflow_config
 from .nodes.node_runner import NodeRunner
 from .phase_gate import (
+    design_test_cases_ready_for_plan,
     phase_complete,
     phase_content_ready,
     plan_session_complete,
@@ -79,13 +80,15 @@ class DevWorkflow:
         adopted = self.node_runner.adopt_existing_output(
             "design_test_cases", {**state, **merged}
         )
-        if adopted.get("last_error") and phase_content_ready(
-            docs_dir, "design_test_cases", state
+        if adopted.get("last_error") and design_test_cases_ready_for_plan(
+            docs_dir, {**state, **merged}
         ):
             adopted = {k: v for k, v in adopted.items() if k != "last_error"}
         merged = self._merge_branch_updates(merged, adopted)
 
-        if not phase_content_ready(docs_dir, "design_test_cases", {**state, **merged}):
+        if not design_test_cases_ready_for_plan(
+            docs_dir, {**state, **merged}
+        ):
             errors.append("design_test_cases 产出未就绪")
         if errors:
             merged["last_error"] = "; ".join(dict.fromkeys(errors))
