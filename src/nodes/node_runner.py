@@ -191,7 +191,9 @@ class NodeRunner:
         prompt = self._render_prompt(prompt_template, context)
         if reopen:
             prompt = self._with_reopen_inject(prompt, context, node_id)
-        resume_hint = resolve_phase_resume(docs_dir, node_id, state)
+        # reopen 已有产出时不注入断点续跑：避免「已 resolved / done / pass → 禁止再碰」
+        # 与 reopen「对照变更自行裁定」打架。首轮或绿通 initial-tail 仍走续跑。
+        resume_hint = None if reopen else resolve_phase_resume(docs_dir, node_id, state)
         resume_inject = ""
         if resume_hint and resume_hint.stage != "fresh":
             resume_inject = resume_hint.inject_markdown
@@ -1113,6 +1115,8 @@ class NodeRunner:
         prompt = self._render_prompt(template, context)
         if reopen:
             prompt = self._with_reopen_inject(prompt, context, node_id)
+            # 与 run_node 一致：reopen 不叠断点续跑注入
+            return prompt
         resume_hint = resolve_phase_resume(docs_dir, node_id, state)
         if resume_hint and resume_hint.stage != "fresh":
             prompt = insert_resume_inject(prompt, resume_hint.inject_markdown)

@@ -170,7 +170,9 @@ def test_reopen_keeps_normal_prompt_and_inject() -> None:
     assert "change_details" in text
     assert "以下是本节点常规阶段提示词" in text
     assert "reopen_impact.reviewed_changes" in text or "reviewed_changes" in text
-    assert "禁止一味追加" in text
+    assert "禁止一味追加" in text or "旧状态不是免审" in text
+    assert "旧状态不是免审" in text
+    assert "不**注入「断点续跑」" in text or "不注入「断点续跑」" in text
     assert "就地改" in text or "原文位置" in text
     assert "{{reopen_gate_banner}}" in text
     assert "{{reopen_edit_steps}}" in text
