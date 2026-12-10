@@ -18,7 +18,12 @@ import yaml
 
 SKILL_NAME = "start-workflow"
 # init 时一并安装到各 Agent skills 目录
-INSTALL_SKILL_NAMES = ("start-workflow", "reopen-workflow", "run-automated-tests")
+INSTALL_SKILL_NAMES = (
+    "start-workflow",
+    "reopen-workflow",
+    "run-automated-tests",
+    "light-change",
+)
 APP_CONFIG_DIR_NAME = "sdd-loop-workflow-config"
 AI_RULES_SUBDIR = "ai-rules"
 APP_WORKFLOW_CONFIG_FILENAME = "workflow-local.yaml"
