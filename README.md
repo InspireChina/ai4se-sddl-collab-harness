@@ -166,6 +166,23 @@ nodes:
 
 **硬约束**：只写 change 文件并准备命令，**禁止**在当前 AI session 里执行 `sddl reopen`。详见 [§7](#7-验收前变更-reopen)。
 
+### 4.3 `run-automated-tests`
+
+**作用**：读测试用例，按项目文档目录里的运行清单逐条验证，给出跳过 / 成功 / 失败、原因和证据。进度在 `spec/<name>/code/auto-test-results.md`：已有结论的用例不重跑；共用的启动和登录，以及某条用例已经找到、造好的数据和已经配好的配置，记成可核对的条件，还在就沿用。打开过页面的成功/失败须把关键断言截图落到同级 `auto-test-evidence/`，路径写入证据列（给人核对的凭证）；这不是 05 测试报告表。结果行与截图都是**完成一条就追加一条**，禁止全部跑完再一次性写。**跳过**仅限未开跑；已执行但最终预期未满足记**失败**，禁止洗成跳过。
+
+清单固定为 `<project_docs_dir>/common/test-runtime.md`，其中必须有「执行用例环境」。只读这一版块判断能不能按用例执行：写清了执行方式（本地起前后端、本地只起前端直连 dev/test/uat，或直接在这些环境上验证）和对应入口才跑；版块缺失、写明不可用或没有入口就停止，不探端口、不猜环境。其余内容仍以清单原文为准。测试节点始终按仓库现有实践写单测或集成测试，记在测试报告表。这一版块看得出环境可用时，再按本 skill 额外执行用例，才写用例结果表和用例追溯表。没按用例执行时，这两处都不要写。从测试节点进来时，清单和 spec 路径相对该节点提示词文件所在目录（`temp-prompts/`，reopen 时为 `temp-prompts/change-vN/`）。给了需求名时，到该需求 `plan/` 里读 `git_branch` 作为开发分支。
+
+### 4.4 `light-change`
+
+**作用**：按需求号读取 `<project_docs_dir>/spec/<name>/`（需求 / 计划 / 任务 / 用例等）作为上下文，再按用户口述做小改、小重构或修缺陷。**比 reopen 轻**：不写 `changes/change-vN.md`、不跑 `sddl reopen`/`start`、不重走全链路。
+
+| 场景 | 行为 |
+|------|------|
+| 实现微调、修缺陷、简单重构 | 只读公共文档仓 spec + 扩展规则 → 在 `involved_repos` / 业务根改代码 |
+| 会改业务口径、验收、方案边界、任务范围 | **不要**用本 skill；改走 [reopen](#7-验收前需求变更-reopen) |
+
+**硬约束**：必须先对上已有 `spec/<name>/`；禁止把 spec 产出 commit 进业务仓；越界时停下来让用户升级 reopen。
+
 ---
 
 ## 5. 公共文档
@@ -175,6 +192,7 @@ nodes:
 ```text
 <project_docs_dir>/
   origin_requirements/          # 原始需求
+  common/test-runtime.md        # 自动化测试运行清单（须含「执行用例环境」；看不出环境可用则不按用例跑）
   common_extend_rules/          # 公共扩展规则
   repos/<仓库名>/extend_rules/  # 仓库扩展规则
   spec/<需求名>/
@@ -183,13 +201,13 @@ nodes:
     intent/                     # 本地意图缓存（不提交）
     plan/                       # 计划、用例报告 + attachments/
     task/                       # 任务
-    code/                       # 实现 / 测试 / review / 提交
-    temp-prompts/               # 运行时提示词（相对此目录解析文档路径）
+    code/                       # 实现 / 测试 / review / 提交；用例结果 auto-test-results.md + 截图 auto-test-evidence/
+    temp-prompts/               # 运行时提示词；路径相对该提示词文件所在目录（reopen 在 change-vN/）
 ```
 
 ### 使用与规范（简）
 
-- **读提示词里的文档路径**：相对 `temp-prompts/`，不要相对终端 cwd。
+- **读提示词里的文档路径**：相对正在读的那份提示词文件所在目录（reopen 时是 `temp-prompts/change-vN/`），`../` 从该目录往上数。不要相对终端 cwd，也不要把 `temp-prompts/` 当成固定起点。
 - **产出正文互引**：相对该正文文件所在目录；禁止本机绝对路径。
 - **改规则**：写回 `common_extend_rules/` 或 `repos/.../extend_rules/`。
 - **禁止**把 `spec/` 文档产出 commit 进业务仓库。
@@ -235,7 +253,7 @@ sddl reopen --name <同名>
 | 启动复位 | **尚无节点复核过本 change** 时：所有已存在阶段 md 的 approval 打回 `pending` |
 | 进度 | `change_status` 仍记 `status` / `last_node` / `all_docs_updated`（仅状态，不驱动续跑） |
 | 续跑 | 各节点 md 的 `reopen_impact.reviewed_changes`（仅 `changes/change-vN.md`）；再次 reopen 从**尚未复核本 change** 的最早节点接着跑 |
-| 复核范围 | 进入节点时若已有阶段文档则注入 reopen；没有则常规交付。凡本轮 change 会话产出的节点，引擎都会写入 `reopen_impact.reviewed_changes` 供续跑 |
+| 复核范围 | 进入节点时若已有阶段文档则注入 reopen（**不**再叠断点续跑注入；对照已有澄清项/进度表自行裁定）；没有则常规交付。凡本轮 change 会话产出的节点，引擎都会写入 `reopen_impact.reviewed_changes` 供续跑 |
 | 临时提示词 | 首轮 / initial-tail：`temp-prompts/<node>.prompt.md`；reopen 注入节点：`temp-prompts/change-vN/<node>.prompt.md`（不覆盖首轮） |
 | 覆盖方式 | 有差异时**直接覆盖该节点原文件**（不另建版本副本）；`changes/` 仅存变更点清单 |
 | 上游透传 | 下一节点注入上一节点的 `reopen_impact`，便于快速定位 |

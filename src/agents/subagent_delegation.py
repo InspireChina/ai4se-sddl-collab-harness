@@ -17,6 +17,7 @@ def testcase_delegation(
     output_label: str,
     *,
     prompt_display: str | None = None,
+    reopen_change_ref: str = "",
 ) -> str:
     """按主会话工具生成「立刻拉起一个用例 subagent」的说明。"""
     key = tool_name.strip()
@@ -28,7 +29,12 @@ def testcase_delegation(
         raise ValueError(
             f"工具 {tool_name} 没有用例 subagent 启动说明。已接入: {known}"
         )
-    return builder(prompt_file, output_label, prompt_display=prompt_display)
+    return builder(
+        prompt_file,
+        output_label,
+        prompt_display=prompt_display,
+        reopen_change_ref=reopen_change_ref,
+    )
 
 
 def testcase_ready_note(output_label: str) -> str:
@@ -38,23 +44,49 @@ def testcase_ready_note(output_label: str) -> str:
 """
 
 
+def _plan_wait_rule(*, reopen_change_ref: str = "") -> str:
+    ref = reopen_change_ref.strip()
+    if ref:
+        return (
+            "reopen：旧用例须按变更点原地修订。"
+            "在把计划文件里的 `plan_approval` 写成 `approved` 之前，确认用例报告已含本轮 "
+            f"`reopen_impact.reviewed_changes`（含 `{ref}`），"
+            "且 `test_cases_approval.status` 为 `pending` 或 `approved`。"
+            "缺一不可，不要收尾。"
+        )
+    return (
+        "在把计划文件里的 `plan_approval` 写成 `approved` 之前，确认用例报告里已经有 "
+        "`test_cases_approval.status: pending`（人已经确认过则是 `approved`）。"
+        "没有这个写完标记表示用例还在写，不要收尾。"
+    )
+
+
 def _shared_rules(
-    prompt_file: Path, output_label: str, *, prompt_display: str | None = None
+    prompt_file: Path,
+    output_label: str,
+    *,
+    prompt_display: str | None = None,
+    reopen_change_ref: str = "",
 ) -> str:
     launch = launch_read_prompt(prompt_file, display_path=prompt_display)
+    wait = _plan_wait_rule(reopen_change_ref=reopen_change_ref)
     return f"""prompt 逐字使用下面这段，不要改写成你自己的用例，也不要把本会话的对话历史交给它：
 
 {launch}
 
 子代理的当前目录与本会话相同，是业务项目根。
-用例不分前后端，写成一份整体。报告路径 `{output_label}` 相对用例 prompt 所在的 `temp-prompts/` 目录（不是相对业务根）。用例正文放在报告同目录的 `attachments/`，报告正文里的互引写相对该报告文件所在目录的路径（如 `attachments/test-cases.md`），禁止本机绝对路径。
+用例不分前后端，写成一份整体。报告路径 `{output_label}` 相对用例 prompt 文件所在目录（`temp-prompts/` 或 `temp-prompts/change-vN/`）。`../` 从该目录往上数，不要从业务项目根解析，也不要把 `temp-prompts/` 当成固定起点。用例正文放在报告同目录的 `attachments/`，报告正文里的互引写相对该报告文件所在目录的路径（如 `attachments/test-cases.md`），禁止本机绝对路径。
 你禁止自己写用例。子代理在后台写文件的同时，你继续完成本会话的计划工作。
-在把计划文件里的 `plan_approval` 写成 `approved` 之前，确认用例报告里已经有 `test_cases_approval.status: pending`（人已经确认过则是 `approved`）。没有这个写完标记表示用例还在写，不要收尾。
+{wait}
 """
 
 
 def _cursor(
-    prompt_file: Path, output_label: str, *, prompt_display: str | None = None
+    prompt_file: Path,
+    output_label: str,
+    *,
+    prompt_display: str | None = None,
+    reopen_change_ref: str = "",
 ) -> str:
     return f"""## 启动动作（拉起用例）
 
@@ -66,11 +98,15 @@ Task 参数必须是：
 - model: `inherit`
 - description: `design test cases`
 
-{_shared_rules(prompt_file, output_label, prompt_display=prompt_display)}"""
+{_shared_rules(prompt_file, output_label, prompt_display=prompt_display, reopen_change_ref=reopen_change_ref)}"""
 
 
 def _claude_code(
-    prompt_file: Path, output_label: str, *, prompt_display: str | None = None
+    prompt_file: Path,
+    output_label: str,
+    *,
+    prompt_display: str | None = None,
+    reopen_change_ref: str = "",
 ) -> str:
     return f"""## 启动动作（拉起用例）
 
@@ -82,11 +118,15 @@ def _claude_code(
 - model: `inherit`
 - description: `design test cases`
 
-{_shared_rules(prompt_file, output_label, prompt_display=prompt_display)}"""
+{_shared_rules(prompt_file, output_label, prompt_display=prompt_display, reopen_change_ref=reopen_change_ref)}"""
 
 
 def _codex(
-    prompt_file: Path, output_label: str, *, prompt_display: str | None = None
+    prompt_file: Path,
+    output_label: str,
+    *,
+    prompt_display: str | None = None,
+    reopen_change_ref: str = "",
 ) -> str:
     return f"""## 启动动作（拉起用例）
 
@@ -97,11 +137,15 @@ def _codex(
 - task_name: `design test cases`
 - message: 下面这段原文
 
-{_shared_rules(prompt_file, output_label, prompt_display=prompt_display)}"""
+{_shared_rules(prompt_file, output_label, prompt_display=prompt_display, reopen_change_ref=reopen_change_ref)}"""
 
 
 def _oh_my_pi(
-    prompt_file: Path, output_label: str, *, prompt_display: str | None = None
+    prompt_file: Path,
+    output_label: str,
+    *,
+    prompt_display: str | None = None,
+    reopen_change_ref: str = "",
 ) -> str:
     return f"""## 启动动作（拉起用例）
 
@@ -116,7 +160,7 @@ def _oh_my_pi(
   - task: 下面这段原文
 - 不要传 isolated。传了之后子任务只交回补丁，不会把文件写到目标路径。
 
-{_shared_rules(prompt_file, output_label, prompt_display=prompt_display)}"""
+{_shared_rules(prompt_file, output_label, prompt_display=prompt_display, reopen_change_ref=reopen_change_ref)}"""
 
 
 _BUILDERS = {

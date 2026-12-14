@@ -4,11 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from src.config_loader import NodeConfig
-from src.phase_gate import phase_complete, requirements_logical_name
+from src.agents import subagent_delegation as _subagent_delegation
+from src.config_loader import NodeConfig, WorkflowConfig
+from src.phase_gate import (
+    design_test_cases_ready_for_plan,
+    phase_complete,
+    requirements_logical_name,
+)
 from src.reopen import (
     change_doc_ref,
     change_file_name,
+    content_has_reviewed,
     find_pending_reopen_target,
     list_change_files,
     load_upstream_reopen_impact,
@@ -18,10 +24,13 @@ from src.reopen import (
     parse_reviewed_changes,
     parse_reopen_target,
     reopen_applies_to_node,
+    reopen_gate_prompt_fields,
     reopen_impact_is_none,
     reopen_inject_path,
     reset_all_stage_approvals,
     reset_downstream_approvals,
+    reset_requirements_if_unreviewed,
+    reset_unreviewed_role_approvals,
     resolve_reopen_start,
     resolve_reopen_target,
     update_change_progress,
@@ -161,8 +170,21 @@ def test_reopen_keeps_normal_prompt_and_inject() -> None:
     assert "change_details" in text
     assert "以下是本节点常规阶段提示词" in text
     assert "reopen_impact.reviewed_changes" in text or "reviewed_changes" in text
-    assert "禁止一味追加" in text
+    assert "禁止一味追加" in text or "旧状态不是免审" in text
+    assert "旧状态不是免审" in text
+    assert "不**注入「断点续跑」" in text or "不注入「断点续跑」" in text
     assert "就地改" in text or "原文位置" in text
+    assert "{{reopen_gate_banner}}" in text
+    assert "{{reopen_edit_steps}}" in text
+    plan_text = "\n".join(reopen_gate_prompt_fields("plan_session").values())
+    req_text = "\n".join(reopen_gate_prompt_fields("analyze_requirements").values())
+    assert "plan_approval" in plan_text
+    assert "requirement_approval" in req_text
+    assert "即使澄清清单没有 pending" in plan_text
+    assert "直接过门禁" not in plan_text
+    assert "直接过门禁" not in req_text
+    other_text = "\n".join(reopen_gate_prompt_fields("split_tasks").values())
+    assert "无需向用户澄清的，直接改完并过门禁" in other_text
 
 
 def test_requirements_logical_name_always_baseline() -> None:
@@ -180,7 +202,59 @@ def test_reopen_impact_none_gate(tmp_path: Path) -> None:
     path.write_text(_req_approved(impact="none"), encoding="utf-8")
     state = {"run_mode": "reopen", "auto": False}
     assert reopen_impact_is_none(path.read_text(encoding="utf-8"))
+    assert not phase_complete(tmp_path, "analyze_requirements", state)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("status: pending", "status: approved", 1),
+        encoding="utf-8",
+    )
     assert phase_complete(tmp_path, "analyze_requirements", state)
+
+
+def test_reopen_plan_still_needs_approval_without_clarification(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    body = "\n".join(
+        [
+            "# 计划",
+            "",
+            "## 方案",
+            "登录失败时展示明确文案，足够长的计划正文用于通过门禁。" * 8,
+            "",
+            "```yaml plan_metadata",
+            "delivery_role: backend",
+            "delivery_blocks:",
+            "  - backend",
+            "role_basis: 只改接口",
+            "involved_repos:",
+            "  - api",
+            "```",
+            "",
+            "```yaml clarification_checklist",
+            "all_resolved: true",
+            "pending_count: 0",
+            "items: []",
+            "```",
+            "",
+            "```yaml plan_approval",
+            "status: pending",
+            'confirmed_at: ""',
+            'user_note: ""',
+            "```",
+            "",
+            "```yaml reopen_impact",
+            "impact: none",
+            "summary: 方案未改",
+            "touched_anchors: []",
+            "```",
+            "",
+        ]
+    )
+    path = plan / "02-plan-backend.md"
+    path.write_text(body, encoding="utf-8")
+    state = {"run_mode": "reopen", "auto": False, "delivery_role": "backend"}
+    assert not phase_complete(tmp_path, "plan_session", state)
+    path.write_text(body.replace("status: pending", "status: approved", 1), encoding="utf-8")
+    assert phase_complete(tmp_path, "plan_session", state)
 
 
 def test_upstream_reopen_impact(tmp_path: Path) -> None:
@@ -267,6 +341,96 @@ def test_reset_all_stage_approvals(tmp_path: Path) -> None:
     assert len(touched) >= 2
     assert "status: pending" in req_file.read_text(encoding="utf-8")
     assert "status: pending" in plan_file.read_text(encoding="utf-8")
+
+
+def _approved_block(name: str) -> str:
+    return "\n".join(
+        [
+            f"# {name}",
+            "",
+            f"```yaml {name}",
+            "status: approved",
+            "confirmed_at: 2026-01-01T00:00:00",
+            "user_note: ok",
+            "```",
+            "",
+        ]
+    )
+
+
+def test_reopen_start_only_resets_requirements(tmp_path: Path) -> None:
+    req = tmp_path / "requirements"
+    req.mkdir()
+    req_file = req / "01-requirements.md"
+    req_file.write_text(_approved_block("requirement_approval"), encoding="utf-8")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    frontend = plan / "02-plan-front.md"
+    backend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    frontend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+
+    touched = reset_requirements_if_unreviewed(tmp_path, "changes/change-v2.md")
+    assert touched == [str(req_file)]
+    assert "status: pending" in req_file.read_text(encoding="utf-8")
+    assert "status: approved" in backend.read_text(encoding="utf-8")
+    assert "status: approved" in frontend.read_text(encoding="utf-8")
+
+
+def test_intent_resets_only_matching_role(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    frontend = plan / "02-plan-front.md"
+    backend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    frontend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    task = tmp_path / "task"
+    task.mkdir()
+    tasks = task / "03-tasks-backend.md"
+    tasks.write_text(_approved_block("tasks_approval"), encoding="utf-8")
+
+    touched = reset_unreviewed_role_approvals(tmp_path, "backend", "changes/change-v2.md")
+    assert str(backend) in touched
+    assert str(tasks) in touched
+    assert str(frontend) not in touched
+    assert "status: pending" in backend.read_text(encoding="utf-8")
+    assert "status: pending" in tasks.read_text(encoding="utf-8")
+    assert "status: approved" in frontend.read_text(encoding="utf-8")
+
+
+def test_intent_both_resets_backend_and_front(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    frontend = plan / "02-plan-front.md"
+    both = plan / "02-plan-all.md"
+    backend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    frontend.write_text(_approved_block("plan_approval"), encoding="utf-8")
+    both.write_text(_approved_block("plan_approval"), encoding="utf-8")
+
+    touched = reset_unreviewed_role_approvals(tmp_path, "both", "changes/change-v2.md")
+    assert set(touched) == {str(backend), str(frontend), str(both)}
+    assert "status: pending" in backend.read_text(encoding="utf-8")
+    assert "status: pending" in frontend.read_text(encoding="utf-8")
+    assert "status: pending" in both.read_text(encoding="utf-8")
+
+
+def test_intent_reset_skips_role_docs_already_reviewed(tmp_path: Path) -> None:
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    backend = plan / "02-plan-backend.md"
+    body = _approved_block("plan_approval")
+    body += "\n```yaml reopen_impact\nimpact: none\nsummary: ok\nreviewed_changes:\n  - changes/change-v2.md\n```\n"
+    backend.write_text(body, encoding="utf-8")
+    task = tmp_path / "task"
+    task.mkdir()
+    tasks = task / "03-tasks-backend.md"
+    tasks.write_text(_approved_block("tasks_approval"), encoding="utf-8")
+
+    touched = reset_unreviewed_role_approvals(tmp_path, "backend", "changes/change-v2.md")
+    assert touched == []
+    assert "status: approved" in backend.read_text(encoding="utf-8")
+    assert "status: approved" in tasks.read_text(encoding="utf-8")
 
 
 def test_reopen_only_when_prior_stage_docs_exist(tmp_path: Path) -> None:
@@ -609,6 +773,174 @@ def test_resolve_reopen_start_reads_reopen_impact_on_initial_tail(
     )
     assert after_tasks.start_node == "implement_code"
     assert after_tasks.last_node == "split_tasks"
+
+
+def _reopen_state(docs_dir: Path, *, version: str = "v1") -> dict:
+    return {
+        "docs_dir": str(docs_dir),
+        "run_mode": "reopen",
+        "change_version": version,
+        "delivery_role": "backend",
+        "auto": False,
+        "node_outputs": {
+            "change_file": f"changes/change-{version}.md",
+        },
+    }
+
+
+def test_design_test_cases_ready_for_plan_reopen_needs_reviewed(
+    tmp_path: Path,
+) -> None:
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    tc = plan_dir / "02-test-cases.md"
+    tc.write_text(_approved_test_cases(), encoding="utf-8")
+    state = _reopen_state(tmp_path)
+
+    assert design_test_cases_ready_for_plan(tmp_path, state) is False
+
+    write_reviewed_changes(tc, ["changes/change-v1.md"])
+    assert design_test_cases_ready_for_plan(tmp_path, state) is True
+
+    # 首轮：只要 approval 块在就算就绪
+    initial = {**state, "run_mode": "initial"}
+    assert design_test_cases_ready_for_plan(tmp_path, initial) is True
+
+
+def test_testcase_delegation_reopen_waits_for_reviewed_changes(
+    tmp_path: Path,
+) -> None:
+    prompt = tmp_path / "design_test_cases.prompt.md"
+    prompt.write_text("# tc\n", encoding="utf-8")
+    text = _subagent_delegation.testcase_delegation(
+        "cursor",
+        prompt,
+        "../plan/02-test-cases.md",
+        reopen_change_ref="changes/change-v1.md",
+    )
+    assert "启动动作（拉起用例）" in text
+    assert "reopen_impact.reviewed_changes" in text
+    assert "changes/change-v1.md" in text
+    assert "不要启动 subagent" not in text
+
+    plain = _subagent_delegation.testcase_delegation(
+        "cursor", prompt, "../plan/02-test-cases.md"
+    )
+    assert "test_cases_approval.status: pending" in plain
+    assert "reopen_impact.reviewed_changes" not in plain
+
+
+def test_plan_session_stamp_does_not_mark_test_cases(tmp_path: Path) -> None:
+    """plan 收尾不得给用例盖本轮 reviewed_changes。"""
+    from src.nodes.node_runner import NodeRunner
+
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    plan = plan_dir / "02-plan-backend.md"
+    plan.write_text(_approved_plan_backend(), encoding="utf-8")
+    tc = plan_dir / "02-test-cases.md"
+    tc.write_text(_approved_test_cases(), encoding="utf-8")
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = WorkflowConfig(
+        docs_dir=str(tmp_path),
+        nodes={
+            "plan_session": NodeConfig(
+                node_id="plan_session",
+                name="计划",
+                tool="cursor",
+                prompt_file="prompts/02_plan_session.md",
+                output_file="02-plan.md",
+            ),
+            "design_test_cases": NodeConfig(
+                node_id="design_test_cases",
+                name="用例",
+                tool="cursor",
+                prompt_file="prompts/02_design_test_cases.md",
+                output_file="02-test-cases.md",
+            ),
+        },
+        app_root=str(tmp_path),
+        project_docs_dir=str(tmp_path),
+    )
+    runner = NodeRunner(cfg, root)
+    state = _reopen_state(tmp_path)
+    runner._stamp_change_reviewed_outputs("plan_session", tmp_path, state, plan)
+    assert content_has_reviewed(plan.read_text(encoding="utf-8"), "changes/change-v1.md")
+    assert not content_has_reviewed(
+        tc.read_text(encoding="utf-8"), "changes/change-v1.md"
+    )
+
+    runner._stamp_change_reviewed_outputs(
+        "design_test_cases", tmp_path, state, tc
+    )
+    assert content_has_reviewed(
+        tc.read_text(encoding="utf-8"), "changes/change-v1.md"
+    )
+
+
+def test_testcase_delegation_block_reopens_existing_cases(
+    tmp_path: Path,
+) -> None:
+    """reopen 且用例未复核本 change → 拉起 subagent，不写 ready_note。"""
+    from src.nodes.node_runner import NodeRunner
+
+    app = tmp_path / "app"
+    docs_root = tmp_path / "project_docs"
+    docs = docs_root / "spec" / "login"
+    plan_dir = docs / "plan"
+    req_dir = docs / "requirements"
+    app.mkdir()
+    plan_dir.mkdir(parents=True)
+    req_dir.mkdir(parents=True)
+    (req_dir / "01-requirements.md").write_text(
+        _req_approved(impact="none").replace("status: pending", "status: approved"),
+        encoding="utf-8",
+    )
+    tc = plan_dir / "02-test-cases.md"
+    tc.write_text(_approved_test_cases(), encoding="utf-8")
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = WorkflowConfig(
+        docs_dir="spec/login",
+        nodes={
+            "plan_session": NodeConfig(
+                node_id="plan_session",
+                name="计划",
+                tool="cursor",
+                prompt_file="prompts/02_plan_session.md",
+                output_file="02-plan.md",
+            ),
+            "design_test_cases": NodeConfig(
+                node_id="design_test_cases",
+                name="用例",
+                tool="cursor",
+                prompt_file="prompts/02_design_test_cases.md",
+                output_file="02-test-cases.md",
+            ),
+        },
+        app_root=str(app),
+        project_docs_dir=str(docs_root),
+    )
+    runner = NodeRunner(cfg, root)
+    state = _reopen_state(docs, version="v1")
+    state["docs_dir"] = "spec/login"
+    state["app_root"] = str(app)
+
+    block = runner._testcase_delegation_block(state)
+    assert "不要启动 subagent" not in block
+    assert "启动动作（拉起用例）" in block
+    assert "reopen_impact.reviewed_changes" in block
+    assert "【reopen 模式注入】" in (
+        (docs / "temp-prompts" / "change-v1" / "design_test_cases.prompt.md").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    write_reviewed_changes(tc, ["changes/change-v1.md"])
+    ready_block = runner._testcase_delegation_block(state)
+    assert "不要启动 subagent" in ready_block
+    assert "启动动作（拉起用例）" not in ready_block
 
 
 def test_change_status_progress(tmp_path: Path) -> None:

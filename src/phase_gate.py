@@ -464,9 +464,9 @@ def _verify_resume_inject(
         lines = [
             f"> **断点续跑（引擎判定）**：`{label}` 的测试报告表已全部 pass，置信度已有结论，approval 还不是 approved。",
             "> **禁止**再跑已 pass 的测试类，**禁止**重写测试报告表。",
-            "> **立即定稿**：补齐执行环境、验证循环摘要、用例追溯表、置信度评估、问题与建议；"
-            "用例结果表紧挨测试报告表，不要拆开；"
-            "进度保持 `complete`；把 `test_report_approval.status` 写成 `approved`。",
+            "> **立即定稿**：补齐执行环境、验证循环摘要、置信度评估、问题与建议。",
+            "> 这次按用例执行过，才写用例追溯表，并让用例结果表紧挨测试报告表。没按用例执行，不要补这两处。",
+            "> 进度保持 `complete`；把 `test_report_approval.status` 写成 `approved`。",
         ]
     else:
         lines = [
@@ -702,9 +702,12 @@ def phase_complete(docs_dir: Path, node_id: str, state: DevWorkflowState) -> boo
     # --auto：内容就绪即过门禁，不等人写 approved
     if state.get("auto"):
         return True
-    # reopen：无影响或无需澄清时允许直接过门禁（状态仍须由节点写成 approved）
+    # reopen：无影响且无需澄清时允许直接过门禁。需求、计划除外，仍要用户把 approval 写成 approved。
     if str(state.get("run_mode") or "") == "reopen":
-        from .reopen import reopen_impact_is_none
+        from .reopen import reopen_impact_is_none, reopen_needs_user_confirm
+
+        if reopen_needs_user_confirm(node_id):
+            return phase_user_approved(docs_dir, node_id, state)
 
         final_path = _stage_file(docs_dir, node_id, state)
         if final_path is not None and final_path.is_file():
@@ -714,15 +717,60 @@ def phase_complete(docs_dir: Path, node_id: str, state: DevWorkflowState) -> boo
     return phase_user_approved(docs_dir, node_id, state)
 
 
+def _change_ref_from_state(state: DevWorkflowState) -> str:
+    from .reopen import change_doc_ref
+
+    change_file = str((state.get("node_outputs") or {}).get("change_file") or "").strip()
+    ver = str(state.get("change_version") or "").strip()
+    change_name = Path(change_file).name if change_file else ""
+    if change_name:
+        return change_doc_ref(change_name)
+    if ver:
+        return change_doc_ref(ver)
+    return ""
+
+
+def design_test_cases_ready_for_plan(
+    docs_dir: Path, state: DevWorkflowState
+) -> bool:
+    """计划可收尾时用例侧条件。
+
+    首轮：用例报告已有 `test_cases_approval`（pending/approved）。
+    reopen 且磁盘已有用例：还须本轮 change 已写入 `reopen_impact.reviewed_changes`，
+    避免旧用例未对照变更就被当成就绪。
+    """
+    if not phase_content_ready(docs_dir, "design_test_cases", state):
+        return False
+    if str(state.get("run_mode") or "").strip().lower() != "reopen":
+        return True
+
+    from .reopen import content_has_reviewed, reopen_applies_to_node
+
+    if not reopen_applies_to_node(state, docs_dir, "design_test_cases"):
+        return True
+    change_ref = _change_ref_from_state(state)
+    if not change_ref:
+        return True
+    final_path = _stage_file(docs_dir, "design_test_cases", state)
+    if final_path is None or not final_path.is_file():
+        return False
+    try:
+        text = final_path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return content_has_reviewed(text, change_ref)
+
+
 def plan_session_complete(docs_dir: Path, state: DevWorkflowState) -> bool:
     """计划会话结束：`02-plan.md` 已确认，且用例已写完。
 
     用例写完的标志是 `test_cases_approval` 为 `pending`（已经生成）或 `approved`。
     不要求人已经把用例改成 `approved`。
+    reopen 下已有用例时，还要本轮 change 已记入用例的 `reviewed_changes`。
     """
     if not phase_complete(docs_dir, "plan_session", state):
         return False
-    return phase_content_ready(docs_dir, "design_test_cases", state)
+    return design_test_cases_ready_for_plan(docs_dir, state)
 
 
 def requirements_complete(docs_dir: Path, state: DevWorkflowState) -> bool:

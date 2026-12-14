@@ -56,6 +56,7 @@ from ..role_output import (
 )
 from ..phase_gate import (
     PHASE_CONFIGS,
+    design_test_cases_ready_for_plan,
     get_phase_config,
     insert_resume_inject,
     phase_complete,
@@ -189,8 +190,10 @@ class NodeRunner:
         context = self._build_context(node_cfg, state, docs_dir)
         prompt = self._render_prompt(prompt_template, context)
         if reopen:
-            prompt = self._with_reopen_inject(prompt, context)
-        resume_hint = resolve_phase_resume(docs_dir, node_id, state)
+            prompt = self._with_reopen_inject(prompt, context, node_id)
+        # reopen 已有产出时不注入断点续跑：避免「已 resolved / done / pass → 禁止再碰」
+        # 与 reopen「对照变更自行裁定」打架。首轮或绿通 initial-tail 仍走续跑。
+        resume_hint = None if reopen else resolve_phase_resume(docs_dir, node_id, state)
         resume_inject = ""
         if resume_hint and resume_hint.stage != "fresh":
             resume_inject = resume_hint.inject_markdown
@@ -587,11 +590,12 @@ class NodeRunner:
                 # reopen 注入节点：无影响快过、patch 级联、进度
                 if str(state.get("run_mode") or "") == "reopen":
                     from ..reopen import (
-                        reopen_impact_is_none,
-                        reset_downstream_approvals,
-                        parse_reopen_impact,
-                        update_change_progress,
                         next_reopen_frontier_exhausted,
+                        parse_reopen_impact,
+                        reopen_impact_is_none,
+                        reopen_needs_user_confirm,
+                        reset_downstream_approvals,
+                        update_change_progress,
                     )
                     from ..parsers.clarification_parser import (
                         parse_clarification_checklist as _pcl,
@@ -601,6 +605,7 @@ class NodeRunner:
 
                     if (
                         cfg.requires_approval
+                        and not reopen_needs_user_confirm(node_id)
                         and not updates.get(state_key)
                         and reopen_impact_is_none(final_content)
                     ):
@@ -782,7 +787,7 @@ class NodeRunner:
             meta.involved_repos,
             branch,
         )
-        return {
+        updates: dict = {
             "current_node": node_cfg.node_id,
             "completed_nodes": [node_cfg.node_id],
             "delivery_role": meta.delivery_role,
@@ -794,6 +799,23 @@ class NodeRunner:
             "intent_approved": True,
             "last_error": None,
         }
+        if str((state or {}).get("run_mode") or "") == "reopen":
+            from ..reopen import (
+                approval_state_keys_after_intent,
+                reset_unreviewed_role_approvals,
+            )
+
+            change_ref = ""
+            refs = self._change_review_refs(state or {})
+            if refs:
+                change_ref = refs[0]
+            touched = reset_unreviewed_role_approvals(
+                docs_dir, meta.delivery_role, change_ref
+            )
+            if touched:
+                for key in approval_state_keys_after_intent():
+                    updates[key] = False
+        return updates
 
     def _build_completion_check(
         self,
@@ -956,7 +978,11 @@ class NodeRunner:
         output_path = write_output_path(
             docs_dir, node_cfg.output_file, str(state.get("delivery_role") or "")
         )
-        if not phase_content_ready(docs_dir, node_id, state):
+        ready = phase_content_ready(docs_dir, node_id, state)
+        if node_id == "design_test_cases":
+            # reopen 旧用例未对照本 change 前不算就绪，禁止在此盖 reviewed_changes
+            ready = design_test_cases_ready_for_plan(docs_dir, state)
+        if not ready:
             return {"last_error": f"{node_id} 产出未就绪（{output_path}）"}
 
         content = output_path.read_text(encoding="utf-8")
@@ -1036,10 +1062,8 @@ class NodeRunner:
             paths.append(output_path)
         for path in paths:
             write_reviewed_changes(path, review_refs)
-        if node_id == "plan_session":
-            tc = find_output(docs_dir, "02-test-cases.md", role_arg)
-            if tc is not None and tc.is_file():
-                write_reviewed_changes(tc, review_refs)
+        # 用例 reviewed_changes 只由 design_test_cases 采纳/定稿写入；
+        # 禁止 plan_session 顺带盖戳，否则 reopen 会把未对照变更的旧用例当成已复核。
 
     def _testcase_delegation_block(self, state: DevWorkflowState) -> str:
         docs_dir = self._resolve_docs_dir(state)
@@ -1053,7 +1077,8 @@ class NodeRunner:
             docs_dir, "02-test-cases.md", str(state.get("delivery_role") or "")
         )
         output_label = _prompt_rel_path(output_path, anchor)
-        if phase_content_ready(docs_dir, "design_test_cases", state):
+        # reopen 且已有用例、尚未复核本 change：不能 ready_note，须拉起带 inject 的 subagent
+        if design_test_cases_ready_for_plan(docs_dir, state):
             return testcase_ready_note(output_label)
 
         tool_name = self.workflow_config.nodes["plan_session"].tool
@@ -1066,8 +1091,16 @@ class NodeRunner:
             temp_subdir=temp_subdir,
         )
         prompt_rel = _prompt_rel_path(prompt_file, Path(agent_cwd))
+        reopen_ref = ""
+        if str(state.get("run_mode") or "").strip().lower() == "reopen":
+            refs = self._change_review_refs(state)
+            reopen_ref = refs[0] if refs else ""
         return testcase_delegation(
-            tool_name, prompt_file, output_label, prompt_display=prompt_rel
+            tool_name,
+            prompt_file,
+            output_label,
+            prompt_display=prompt_rel,
+            reopen_change_ref=reopen_ref,
         )
 
     def _render_node_prompt(self, node_id: str, state: DevWorkflowState) -> str:
@@ -1081,17 +1114,25 @@ class NodeRunner:
         context = self._build_context(node_cfg, state, docs_dir)
         prompt = self._render_prompt(template, context)
         if reopen:
-            prompt = self._with_reopen_inject(prompt, context)
+            prompt = self._with_reopen_inject(prompt, context, node_id)
+            # 与 run_node 一致：reopen 不叠断点续跑注入
+            return prompt
         resume_hint = resolve_phase_resume(docs_dir, node_id, state)
         if resume_hint and resume_hint.stage != "fresh":
             prompt = insert_resume_inject(prompt, resume_hint.inject_markdown)
         return prompt
 
-    def _with_reopen_inject(self, prompt: str, context: dict[str, str]) -> str:
-        """reopen：在普通/auto 提示词前注入共用片段；过渡说明写在 inject 末尾。"""
-        from ..reopen import reopen_inject_path
+    def _with_reopen_inject(
+        self, prompt: str, context: dict[str, str], node_id: str
+    ) -> str:
+        """reopen：在普通/auto 提示词前注入片段；门禁句按节点填，计划不含「直接过门禁」。"""
+        from ..reopen import reopen_gate_prompt_fields, reopen_inject_path
 
-        inject = self._render_prompt(self._load_prompt(reopen_inject_path()), context)
+        merged = {**context, **reopen_gate_prompt_fields(node_id)}
+        template = self._load_prompt(reopen_inject_path())
+        inject = self._render_prompt(template, merged)
+        # 门禁句里可能再带 {{final_output_path}} 一类占位，再渲染一遍
+        inject = self._render_prompt(inject, merged)
         # inject 末尾已含「以下是本节点常规阶段提示词」过渡段，直接拼接原提示词
         return inject.rstrip() + "\n\n" + prompt.lstrip()
 
@@ -1145,7 +1186,7 @@ class NodeRunner:
             "requirement": requirement_ref,
             "project_root": str(self.project_root),
             "app_root": str(app_root),
-            # 相对本提示词所在 temp-prompts/；Agent 按提示词目录解析
+            # 相对本提示词文件所在目录（temp-prompts/ 或 temp-prompts/change-vN/）
             "project_docs_dir": docs_rel(project_docs),
             "docs_dir": docs_rel(docs_dir),
             "output_path": hint(node_cfg.output_file),
@@ -1324,6 +1365,9 @@ class NodeRunner:
         context["suggestion_confidence_rules"] = build_suggestion_confidence_prompt(
             self.workflow_config.suggestion_confidence_rules,
             node_cfg.node_id,
+        )
+        context["plain_language_hard_gate"] = self._load_prompt(
+            "prompts/plain_language_hard_gate.md"
         )
         if node_cfg.node_id == "plan_session":
             context["subagent_delegation"] = self._testcase_delegation_block(state)
