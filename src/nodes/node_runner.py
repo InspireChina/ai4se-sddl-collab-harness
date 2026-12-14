@@ -1366,6 +1366,9 @@ class NodeRunner:
             self.workflow_config.suggestion_confidence_rules,
             node_cfg.node_id,
         )
+        context["plain_language_hard_gate"] = self._load_prompt(
+            "prompts/plain_language_hard_gate.md"
+        )
         if node_cfg.node_id == "plan_session":
             context["subagent_delegation"] = self._testcase_delegation_block(state)
 

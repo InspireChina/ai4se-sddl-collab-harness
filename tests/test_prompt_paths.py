@@ -6,7 +6,7 @@ from pathlib import Path
 
 from src.agents.prompt_file import launch_read_prompt, prompt_display_path
 from src.ai_rules_loader import build_ai_rules_prompt
-from src.nodes.node_runner import _format_doc_ref, _prompt_rel_path
+from src.nodes.node_runner import NodeRunner, _format_doc_ref, _prompt_rel_path
 
 
 def test_prompt_rel_path_from_temp_prompts(tmp_path: Path) -> None:
@@ -75,8 +75,8 @@ def test_ai_rules_write_back_uses_relative_project_docs() -> None:
 
 def test_all_prompts_declare_temp_prompts_path_anchor() -> None:
     root = Path(__file__).resolve().parents[1] / "prompts"
-    # reopen_inject 是引擎叠加片段，不是独立节点提示词
-    skip = {"reopen_inject.md"}
+    # reopen_inject / plain_language_hard_gate 是引擎叠加或注入片段，不是独立节点提示词
+    skip = {"reopen_inject.md", "plain_language_hard_gate.md"}
     missing = [
         p.name
         for p in sorted(root.glob("*.md"))
@@ -87,3 +87,27 @@ def test_all_prompts_declare_temp_prompts_path_anchor() -> None:
         )
     ]
     assert missing == []
+
+
+def test_all_node_prompts_inject_plain_language_hard_gate() -> None:
+    root = Path(__file__).resolve().parents[1] / "prompts"
+    frag = (root / "plain_language_hard_gate.md").read_text(encoding="utf-8")
+    assert "说人话——硬门槛" in frag
+    assert "禁止电报体" in frag
+    skip = {"plain_language_hard_gate.md", "reopen_inject.md"}
+    missing = [
+        p.name
+        for p in sorted(root.glob("*.md"))
+        if p.name not in skip
+        and "{{plain_language_hard_gate}}" not in p.read_text(encoding="utf-8")
+    ]
+    assert missing == []
+    for p in sorted(root.glob("*.md")):
+        if p.name in skip:
+            continue
+        rendered = NodeRunner._render_prompt(
+            p.read_text(encoding="utf-8"),
+            {"plain_language_hard_gate": frag},
+        )
+        assert "{{plain_language_hard_gate}}" not in rendered
+        assert "说人话——硬门槛" in rendered

@@ -14,6 +14,10 @@
 
 **用人话写，别像 AI**：commit message、Action List、节点产出文档要像资深工程师写给同事看的内部技术文档，直白、具体、不绕。**禁止** AI 腔：堆砌「综上所述」「值得一提的是」「首先…其次…最后」、过度对仗排比、空洞套话、emoji 装饰、无意义的礼貌用语。该用要点用要点，该一段说清就一段。
 
+{{plain_language_hard_gate}}
+
+本节点再强调：commit message / Action List 须让小白读懂「改了什么业务行为」；禁止只堆文件名或类型码。
+
 ## 硬性约束（引擎级，不可被扩展 rule 覆盖）
 
 1. **禁止提交文档产出**：文档在团队文档仓库 `{{docs_dir}}`（`{{project_docs_dir}}/spec/<需求名>/`）。不得把该目录 `git add` / commit 进业务仓库（含本节点产出 `{{output_commit}}`）。
