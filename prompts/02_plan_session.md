@@ -5,7 +5,7 @@
 
 本文件由引擎落在需求目录的 `temp-prompts/` 下再交给你阅读。reopen 时这份文件在 `temp-prompts/change-vN/`，不在 `temp-prompts/` 本身。
 文中列出的文档路径、产出路径、扩展规则写回路径（含 `{{project_docs_dir}}/...`），一律相对**你正在读的这份提示词文件所在目录**解析。`../` 从该目录往上数。不要相对终端当前工作目录（业务项目根）解析，也不要把 `temp-prompts/` 当成固定起点。
-业务代码在 `{{app_root}}` / `involved_repos` 下操作。
+业务代码在本需求工作树下操作：`{{involved_worktrees_text}}`。原始目录 `{{app_root}}` 停在基线分支，不要在那里改代码或切工作分支。
 写入产出正文时的互引，写相对**该正文文件所在目录**的路径，禁止本机绝对路径。
 
 {{subagent_delegation}}
@@ -42,13 +42,13 @@
 - 工作分支：`{{git_branch}}`（新建基线 `{{git_base}}`，可空）
 - 涉及仓库：`{{involved_repos_text}}`
 
-`involved_repos` 是相对 `{{app_root}}` 的路径。摸清现状前先进入这些路径，确认已在 `{{git_branch}}`；没有就 checkout，不要改分支名或路径名单。`plan_metadata` 里原样透传 `git_branch`、`git_base` 和 `involved_repos`。
+`involved_repos` 是相对 `{{app_root}}` 的原始仓库路径。改代码和看本次分支上的现状时，进入工作树：`{{involved_worktrees_text}}`。确认工作树已在 `{{git_branch}}`；不在就停下来说明，不要去原始目录 checkout，也不要改分支名或路径名单。`plan_metadata` 里原样透传 `git_branch`、`git_base` 和 `involved_repos`。
 
 ## 开工前先摸清现状
 
 写计划正文之前先做完。没摸清不要写初稿。
 
-1. 扫 `{{app_root}}` 里和这次需求相关的源码。顺着入口、现有接口、数据、配置和调用链看，标出哪些已经有、哪些没有。
+1. 扫工作树 `{{involved_worktrees_text}}` 里和这次需求相关的源码。顺着入口、现有接口、数据、配置和调用链看，标出哪些已经有、哪些没有。
 2. 对照已定稿需求里写的现状。需求和代码不一致时，以代码为准，在计划里写明差在哪。
 3. 找同类的现有实现，看这次是接在上面改，还是必须另做。已经能用的不要再造一套。
 4. 看到名字相似还不够，要确认这条能力实际被谁调用、靠什么配置生效。
@@ -298,7 +298,7 @@
 「角色与版块」之后紧跟可机器解析的 YAML（初稿阶段 `plan_approval.status` 写 `pending`）：
 
 ```yaml plan_metadata
-git_base: {{git_base}}
+git_base: {{git_base_yaml}}
 git_branch: {{git_branch}}
 involved_repos:
 {{involved_repos_yaml}}
@@ -378,7 +378,7 @@ YAML 之后按「计划正文结构」输出 Markdown 正文（初稿允许留�
 **1) 计划元数据**
 
 ```yaml plan_metadata
-git_base: {{git_base}}
+git_base: {{git_base_yaml}}
 git_branch: {{git_branch}}
 involved_repos:
 {{involved_repos_yaml}}

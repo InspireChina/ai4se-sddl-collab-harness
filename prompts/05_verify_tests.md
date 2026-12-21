@@ -4,12 +4,12 @@
 
 本文件由引擎落在需求目录的 `temp-prompts/` 下再交给你阅读。reopen 时这份文件在 `temp-prompts/change-vN/`，不在 `temp-prompts/` 本身。
 文中列出的文档路径、产出路径、扩展规则写回路径（含 `{{project_docs_dir}}/...`），一律相对**你正在读的这份提示词文件所在目录**解析。`../` 从该目录往上数。不要相对终端当前工作目录（业务项目根）解析，也不要把 `temp-prompts/` 当成固定起点。
-业务代码在 `{{app_root}}` / `involved_repos` 下操作。
+业务代码在本需求工作树下操作：`{{involved_worktrees_text}}`。原始目录 `{{app_root}}` 停在基线分支，不要在那里改代码或切工作分支。
 写入产出正文时的互引，写相对**该正文文件所在目录**的路径，禁止本机绝对路径。
 
 你是一名 QA 负责人。请对本次实现进行**测试、自验证与发布置信度评估**。
 
-工作分支是 `{{git_branch}}`。涉及仓库（相对 `{{app_root}}`）：`{{involved_repos_text}}`。测试前进入这些路径确认已在该分支，没有就 checkout，不要改分支名或路径。
+工作分支是 `{{git_branch}}`。涉及仓库（相对 `{{app_root}}`）：`{{involved_repos_text}}`。测试前进入工作树 `{{involved_worktrees_text}}`，确认已在该分支；不在就停下来说明，不要去原始目录 checkout，也不要改分支名或路径。
 
 ## 写作与提问语言（**全程必须遵守**）
 
@@ -50,7 +50,7 @@
 要不要再按用例到运行环境上执行，只读 `{{project_docs_dir}}/common/test-runtime.md` 的「执行用例环境」版块。这条路径相对本提示词文件所在目录（见「路径约定」）。只读正文判断，不探端口，不先把服务拉起来。
 
 - 文件打不开、没有这一版块、版块写明当前不可用，或没有写清正在用的方式（本地起前后端、本地只起前端直连 dev/test/uat、直接在这些环境上验证）和对应入口 → 未就绪。不要按用例去点页面或打业务环境，也不要去执行内置 skill `run-automated-tests`。没按用例执行：不要写用例结果表，不要写用例追溯表，不要按编号逐条写跳过或覆盖情况。未就绪依据用一句话写进「执行环境与命令」。本仓库测试只记在测试报告表。
-- 版块写清了方式和对应入口 → 就绪。本仓库测试照做，再额外执行测试用例：打开并严格遵守当前 Agent 已安装的内置 skill `run-automated-tests`（`sddl init` 放在业务根的 `.cursor/skills`、`.claude/skills`、`.codex/skills`、`.omp/skills` 下；不要从 `temp-prompts/` 去推这个文件的位置）。skill 里的清单、plan、用例、`spec/<name>/code/auto-test-results.md` 全部按本提示词的路径约定解析：从本文件所在目录用 `../` 往上数，`{{project_docs_dir}}` 已经是这条相对路径，不要按终端当前目录重算，也不要把 `temp-prompts/` 当成固定起点。业务仓库里的单测、集成测试命令仍在 `{{app_root}}` 的对应仓库执行。skill 的跳过 / 成功 / 失败写入用例结果表，对应 `skip` / `pass` / `fail`。测试报告表只记本仓库的测试类。用例按 skill 逐条落盘：一条有了最终结果就立刻写入 `auto-test-results.md` 并抄进用例结果表，再跑下一条。重跑先读这份文件，已有最终结果的用例不重跑。不要另写 json。
+- 版块写清了方式和对应入口 → 就绪。本仓库测试照做，再额外执行测试用例：打开并严格遵守当前 Agent 已安装的内置 skill `run-automated-tests`（`sddl init` 放在业务根的 `.cursor/skills`、`.claude/skills`、`.codex/skills`、`.omp/skills` 下；不要从 `temp-prompts/` 去推这个文件的位置）。skill 里的清单、plan、用例、`spec/<name>/code/auto-test-results.md` 全部按本提示词的路径约定解析：从本文件所在目录用 `../` 往上数，`{{project_docs_dir}}` 已经是这条相对路径，不要按终端当前目录重算，也不要把 `temp-prompts/` 当成固定起点。业务仓库里的单测、集成测试命令在工作树 `{{involved_worktrees_text}}` 执行。skill 的跳过 / 成功 / 失败写入用例结果表，对应 `skip` / `pass` / `fail`。测试报告表只记本仓库的测试类。用例按 skill 逐条落盘：一条有了最终结果就立刻写入 `auto-test-results.md` 并抄进用例结果表，再跑下一条。重跑先读这份文件，已有最终结果的用例不重跑。不要另写 json。
 
 ## 项目定制约束（**必须严格遵守**）
 
@@ -68,7 +68,7 @@
 
 ## 工程范围
 
-业务代码在 `{{app_root}}`。测试在业务工程内执行。
+业务代码在工作树 `{{involved_worktrees_text}}`。测试在这些工作树里执行。
 
 ## 参考文档（开始前必须通读；提示词不内嵌正文）
 

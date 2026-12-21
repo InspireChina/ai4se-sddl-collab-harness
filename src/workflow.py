@@ -14,6 +14,7 @@ from .phase_gate import (
     plan_session_complete,
     requirements_complete,
 )
+from .worktree import WorktreeError, ensure_requirement_worktrees, remove_requirement_worktrees
 from .requirement_dir import (
     path_for_state,
     resolve_app_root,
@@ -355,6 +356,10 @@ class DevWorkflow:
         docs_path = resolve_docs_path(self._content_base(), resolved_docs_dir)
 
         if fresh and docs_path.exists():
+            try:
+                remove_requirement_worktrees(docs_path)
+            except WorktreeError as exc:
+                raise SystemExit(f"错误: {exc}") from exc
             for path in docs_path.rglob("*.md"):
                 if path.name == "00-requirement.md":
                     continue
@@ -503,6 +508,16 @@ class DevWorkflow:
                     note=f"reopen resume from {start_node} ({reopen_plan.note})",
                 )
         if cached:
+            try:
+                ensure_requirement_worktrees(
+                    app_root=app_root,
+                    docs_dir=docs_path,
+                    involved_repos=list(cached.get("involved_repos") or []),
+                    git_branch=str(cached.get("git_branch") or ""),
+                    git_base=cached.get("git_base") or "",
+                )
+            except WorktreeError as exc:
+                raise SystemExit(f"错误: {exc}") from exc
             initial.update(
                 {
                     "delivery_role": cached_role,
@@ -510,7 +525,7 @@ class DevWorkflow:
                     "role_basis": str(cached.get("role_basis") or ""),
                     "involved_repos": list(cached.get("involved_repos") or []),
                     "git_branch": str(cached.get("git_branch") or ""),
-                    "git_base": str(cached.get("git_base") or ""),
+                    "git_base": cached.get("git_base") or "",
                     "intent_approved": True,
                     "completed_nodes": ["identify_intent"],
                 }

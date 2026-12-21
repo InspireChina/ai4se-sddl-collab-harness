@@ -203,7 +203,10 @@ nodes:
     task/                       # 任务
     code/                       # 实现 / 测试 / review / 提交；用例结果 auto-test-results.md + 截图 auto-test-evidence/
     temp-prompts/               # 运行时提示词；路径相对该提示词文件所在目录（reopen 在 change-vN/）
+    <仓库目录名>/               # 该需求的 git 工作树，多个仓库平铺；本地检出，不提交
 ```
+
+意图确认后，引擎在 `spec/<需求名>/` 下为每个涉及仓库建工作树。目录名是 `involved_repos` 的最后一段。基线由意图节点按仓库识别并确认，写入 `git_base`；各仓可以不同。引擎不猜 `main` / `master`。工作分支已存在就直接挂到工作树，不存在才从 `git_base` 新建。然后把原始业务目录 checkout 到 `git_base`。后续计划到提交都在工作树里改代码。工作分支如果就是基线，不另建工作树。
 
 ### 使用与规范（简）
 
@@ -223,7 +226,7 @@ nodes:
 |------|------|
 | 终端进程还在 | 对话里完成澄清/审批即可，勿再 start |
 | 进程已退出 | `sddl start --name <同名>` |
-| 要推倒重来 | 加 `--fresh`（会清空该需求阶段产出，含 `intent/`） |
+| 要推倒重来 | 加 `--fresh`（会清空该需求阶段产出，含 `intent/` 和工作树） |
 | 验收前需求变更 | 见 [§7 reopen](#7-验收前需求变更-reopen) |
 
 续跑依据：已有定稿/approval 与文末 Workflow 状态；有本地 `intent/02-intent-local.md` 则跳过意图识别。编码段未写对应 `*_approval.approved` 时不会跳步。

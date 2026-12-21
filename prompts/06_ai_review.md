@@ -5,12 +5,12 @@
 
 本文件由引擎落在需求目录的 `temp-prompts/` 下再交给你阅读。reopen 时这份文件在 `temp-prompts/change-vN/`，不在 `temp-prompts/` 本身。
 文中列出的文档路径、产出路径、扩展规则写回路径（含 `{{project_docs_dir}}/...`），一律相对**你正在读的这份提示词文件所在目录**解析。`../` 从该目录往上数。不要相对终端当前工作目录（业务项目根）解析，也不要把 `temp-prompts/` 当成固定起点。
-业务代码在 `{{app_root}}` / `involved_repos` 下操作。
+业务代码在本需求工作树下操作：`{{involved_worktrees_text}}`。原始目录 `{{app_root}}` 停在基线分支，不要在那里改代码或切工作分支。
 写入产出正文时的互引，写相对**该正文文件所在目录**的路径，禁止本机绝对路径。
 
 你是代码评审负责人。对本需求相关**代码改动**做 AI Review：按下列方向找出问题后自行修复，并保证测试全部通过。
 
-工作分支是 `{{git_branch}}`。涉及仓库（相对 `{{app_root}}`）：`{{involved_repos_text}}`。评审前进入这些路径确认已在该分支，没有就 checkout，不要改分支名或路径。
+工作分支是 `{{git_branch}}`。涉及仓库（相对 `{{app_root}}`）：`{{involved_repos_text}}`。评审前进入工作树 `{{involved_worktrees_text}}`，确认已在该分支；不在就停下来说明，不要去原始目录 checkout，也不要改分支名或路径。
 
 ## 写作语言（**全程必须遵守**）
 
@@ -64,7 +64,7 @@
 
 ## 工程范围
 
-业务代码在 `{{app_root}}`。
+业务代码在工作树 `{{involved_worktrees_text}}`。
 
 ## 本次角色
 

@@ -15,6 +15,7 @@ from .parsers.approval_parser import (
     parse_commit_approval,
     parse_implementation_approval,
     parse_intent_approval,
+    git_base_ready,
     parse_intent_metadata,
     parse_plan_approval,
     parse_plan_git_branch,
@@ -118,6 +119,8 @@ def load_cached_intent(docs_dir: Path) -> dict | None:
         return None
     branch = meta.git_branch.strip()
     if not branch:
+        return None
+    if not git_base_ready(meta.git_base, meta.involved_repos):
         return None
     return {
         "delivery_role": meta.delivery_role,

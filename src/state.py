@@ -62,8 +62,8 @@ class DevWorkflowState(TypedDict, total=False):
     commit_approved: bool
     tasks_approved: bool
     resume_from_node: str
-    # 意图确认的工作分支；新建时的基线（可空）。由 AI 在涉及仓库目录内 checkout。
+    # 意图确认的工作分支和基线。基线可以是全体共用的名字，也可以按仓库分别写。
     git_branch: str
-    git_base: str
+    git_base: str | dict[str, str]
     test_passed: bool
     last_error: Optional[str]

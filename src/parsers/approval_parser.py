@@ -97,7 +97,7 @@ class IntentMetadata:
     role_basis: str = ""
     involved_repos: list[str] | None = None
     git_branch: str = ""
-    git_base: str = ""
+    git_base: str | dict[str, str] = ""
 
     def __post_init__(self) -> None:
         if self.delivery_blocks is None:
@@ -133,8 +133,63 @@ def parse_intent_metadata(content: str) -> IntentMetadata:
         role_basis=fields["role_basis"],
         involved_repos=repos,
         git_branch=str(raw.get("git_branch") or "").strip(),
-        git_base=str(raw.get("git_base") or "").strip(),
+        git_base=normalize_git_base(raw.get("git_base")),
     )
+
+
+GitBase = str | dict[str, str]
+
+
+def normalize_git_base(raw: object) -> GitBase:
+    """基线可以是全体共用的一个名字，也可以按 involved_repos 路径分别写。"""
+    if isinstance(raw, dict):
+        bases: dict[str, str] = {}
+        for key, value in raw.items():
+            repo = str(key).strip()
+            base = str(value or "").strip()
+            if repo and base:
+                bases[repo] = base
+        return bases
+    return str(raw or "").strip()
+
+
+def git_base_for_repo(git_base: GitBase, involved: str) -> str:
+    if isinstance(git_base, dict):
+        return str(git_base.get(involved) or "").strip()
+    return str(git_base or "").strip()
+
+
+def git_base_ready(git_base: GitBase, involved_repos: list[str] | None) -> bool:
+    repos = [str(item).strip() for item in (involved_repos or []) if str(item).strip()]
+    if isinstance(git_base, dict):
+        if not repos:
+            return bool(git_base) and all(git_base.values())
+        return all(git_base_for_repo(git_base, repo) for repo in repos)
+    return bool(str(git_base or "").strip())
+
+
+def format_git_base(git_base: GitBase) -> str:
+    if isinstance(git_base, dict):
+        if not git_base:
+            return ""
+        values = set(git_base.values())
+        if len(values) == 1:
+            return next(iter(values))
+        return "；".join(f"{repo} → {base}" for repo, base in git_base.items())
+    return str(git_base or "").strip()
+
+
+def git_base_yaml_value(git_base: GitBase) -> str:
+    """plan_metadata 里 `git_base:` 后面的值。各仓不同时写成映射。"""
+    if isinstance(git_base, dict):
+        values = set(git_base.values())
+        if len(values) == 1:
+            return next(iter(values))
+        if not git_base:
+            return '""'
+        lines = [""] + [f"  {repo}: {base}" for repo, base in git_base.items()]
+        return "\n".join(lines)
+    return str(git_base or "").strip()
 
 
 def parse_plan_role(content: str, filename: str = "") -> tuple[str, list[str], str]:
