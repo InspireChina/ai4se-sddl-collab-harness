@@ -20,7 +20,7 @@
 
 ## 硬性约束（引擎级，不可被扩展 rule 覆盖）
 
-1. **禁止提交文档产出**：文档在团队文档仓库 `{{docs_dir}}`（`{{project_docs_dir}}/spec/<需求名>/`）。不得把 `requirements/`、`plan/`、`task/`、`code/`、`intent/`、`temp-prompts/`、`changes/` 里的文档 `git add` / commit（含本节点产出 `{{output_commit}}`）。工作树虽然落在需求目录下，但它是独立 git 仓库，只提交工作树里的业务改动。
+1. **禁止提交文档产出**：文档在团队文档仓库 `{{docs_dir}}`（`{{project_docs_dir}}/spec/<需求名>/`）。不得把 `requirements/`、`plan/`、`task/`、`code/`、`intent/`、`temp-prompts/`、`changes/` 里的文档 `git add` / commit（含本节点产出 `{{output_commit}}`）。工作树在业务根的 `worktree/<需求名>/` 下，是独立 git 仓库，只提交工作树里的业务改动。
 2. 提交范围仅限工作树里的业务代码与相关测试；不确定是否属于文档产出时先排除。
 3. **默认不 push**（除非扩展 rule 明确要求）。在工作树 `{{involved_worktrees_text}}` 内提交，停在 `{{git_branch}}` 上，不要换分支，也不要回到原始目录 `{{app_root}}` 提交。
 4. 无改动可提交时：写报告说明 nothing to commit，正常结束（勿空 commit）。

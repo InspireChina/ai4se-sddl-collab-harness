@@ -1,4 +1,4 @@
-"""需求工作树：平铺到 spec/<需求名>/，原始目录停在基线。"""
+"""需求工作树：平铺到业务根 worktree/<需求名>/，原始目录停在基线。"""
 
 from __future__ import annotations
 
@@ -25,6 +25,10 @@ def _init_repo(path: Path, *, branch: str = "main") -> None:
     (path / "README.md").write_text(path.name + "\n", encoding="utf-8")
     _git(path, "add", "README.md")
     _git(path, "commit", "-m", "init")
+
+
+def _tree(app: Path, docs: Path, name: str) -> Path:
+    return app / "worktree" / docs.name / name
 
 
 def _branch(path: Path) -> str:
@@ -61,15 +65,14 @@ def test_worktrees_flatten_and_original_stays_on_base(tmp_path: Path) -> None:
     )
 
     assert [item.name for item in prepared] == ["api", "web"]
-    assert (docs / "api" / "README.md").is_file()
-    assert (docs / "web" / "README.md").is_file()
-    assert _branch(docs / "api") == "feature/login"
-    assert _branch(docs / "web") == "feature/login"
+    assert (_tree(app, docs, "api") / "README.md").is_file()
+    assert (_tree(app, docs, "web") / "README.md").is_file()
+    assert not (docs / "api").exists()
+    assert not (docs / "web").exists()
+    assert _branch(_tree(app, docs, "api")) == "feature/login"
+    assert _branch(_tree(app, docs, "web")) == "feature/login"
     assert _branch(app / "services" / "api") == "main"
     assert _branch(app / "web") == "main"
-    ignore = (docs / ".gitignore").read_text(encoding="utf-8")
-    assert "/api/" in ignore
-    assert "/web/" in ignore
 
     again = ensure_requirement_worktrees(
         app_root=app,
@@ -78,7 +81,7 @@ def test_worktrees_flatten_and_original_stays_on_base(tmp_path: Path) -> None:
         git_branch="feature/login",
         git_base="main",
     )
-    assert [item.path for item in again] == [docs / "api", docs / "web"]
+    assert [item.path for item in again] == [_tree(app, docs, "api"), _tree(app, docs, "web")]
 
 
 def test_same_branch_as_base_keeps_original(tmp_path: Path) -> None:
@@ -95,7 +98,7 @@ def test_same_branch_as_base_keeps_original(tmp_path: Path) -> None:
         git_base="main",
     )
     assert prepared[0].path == app.resolve()
-    assert not (docs / "biz").exists()
+    assert not _tree(app, docs, "biz").exists()
     assert _branch(app) == "main"
 
 
@@ -160,11 +163,13 @@ def test_existing_branch_is_reused_and_original_returns_to_base(tmp_path: Path) 
         git_branch="feature/login",
         git_base="main",
     )
-    assert prepared[0].path == docs / "biz"
-    assert _branch(docs / "biz") == "feature/login"
-    assert (docs / "biz" / "feature.txt").read_text(encoding="utf-8") == "from feature\n"
+    assert prepared[0].path == _tree(app, docs, "biz")
+    assert _branch(_tree(app, docs, "biz")) == "feature/login"
+    assert (_tree(app, docs, "biz") / "feature.txt").read_text(encoding="utf-8") == "from feature\n"
     assert _branch(app) == "main"
     assert not (app / "feature.txt").exists()
+    exclude = (app / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+    assert "worktree/" in exclude.splitlines()
 
 
 def test_remote_only_base_is_checked_out_locally(tmp_path: Path) -> None:
@@ -188,8 +193,8 @@ def test_remote_only_base_is_checked_out_locally(tmp_path: Path) -> None:
         git_branch="feature/login",
         git_base="main",
     )
-    assert prepared[0].path == docs / "biz"
-    assert _branch(docs / "biz") == "feature/login"
+    assert prepared[0].path == _tree(app, docs, "biz")
+    assert _branch(_tree(app, docs, "biz")) == "feature/login"
     assert _branch(app) == "main"
 
 
@@ -205,9 +210,9 @@ def test_remove_worktrees(tmp_path: Path) -> None:
         git_branch="feature/login",
         git_base="main",
     )
-    assert (docs / "api").is_dir()
-    remove_requirement_worktrees(docs)
-    assert not (docs / "api").exists()
+    assert _tree(app, docs, "api").is_dir()
+    remove_requirement_worktrees(app_root=app, docs_dir=docs)
+    assert not _tree(app, docs, "api").exists()
     assert _branch(app / "api") == "main"
 
 
@@ -226,7 +231,34 @@ def test_repos_can_use_different_bases(tmp_path: Path) -> None:
         git_base={"api": "main", "web": "master"},
     )
     assert [item.base for item in prepared] == ["main", "master"]
-    assert _branch(docs / "api") == "feature/login"
-    assert _branch(docs / "web") == "feature/login"
+    assert _branch(_tree(app, docs, "api")) == "feature/login"
+    assert _branch(_tree(app, docs, "web")) == "feature/login"
     assert _branch(app / "api") == "main"
     assert _branch(app / "web") == "master"
+
+
+def test_legacy_spec_worktree_moves_to_business_root(tmp_path: Path) -> None:
+    app = tmp_path / "biz"
+    docs = tmp_path / "docs" / "spec" / "login"
+    docs.mkdir(parents=True)
+    _init_repo(app / "api")
+    legacy = docs / "api"
+    _git(app / "api", "worktree", "add", "-b", "feature/login", str(legacy), "main")
+    (docs / ".gitignore").write_text(
+        "# 本需求的仓库工作树（本地检出，不提交）\n/api/\n",
+        encoding="utf-8",
+    )
+
+    prepared = ensure_requirement_worktrees(
+        app_root=app,
+        docs_dir=docs,
+        involved_repos=["api"],
+        git_branch="feature/login",
+        git_base="main",
+    )
+
+    assert prepared[0].path == _tree(app, docs, "api")
+    assert _branch(_tree(app, docs, "api")) == "feature/login"
+    assert not legacy.exists()
+    assert not (docs / ".gitignore").exists()
+    assert _branch(app / "api") == "main"

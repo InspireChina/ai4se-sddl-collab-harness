@@ -1,4 +1,4 @@
-"""需求工作树：在 spec/<需求名>/ 下平铺各涉及仓库，原始目录停在基线分支。"""
+"""需求工作树：在业务根 worktree/<需求名>/ 下平铺各涉及仓库，原始目录停在基线分支。"""
 
 from __future__ import annotations
 
@@ -11,20 +11,9 @@ from .parsers.approval_parser import GitBase, git_base_for_repo
 
 logger = logging.getLogger(__name__)
 
-# spec/<需求名>/ 里已有的文档目录，仓库工作树不能占用这些名字。
-RESERVED_SPEC_NAMES = frozenset(
-    {
-        "requirements",
-        "changes",
-        "intent",
-        "plan",
-        "task",
-        "code",
-        "temp-prompts",
-    }
-)
-
-_GITIGNORE_HEADER = "# 本需求的仓库工作树（本地检出，不提交）"
+WORKTREE_DIRNAME = "worktree"
+_LEGACY_GITIGNORE_HEADER = "# 本需求的仓库工作树（本地检出，不提交）"
+_EXCLUDE_LINE = "worktree/"
 
 
 class WorktreeError(RuntimeError):
@@ -41,6 +30,14 @@ class RequirementWorktree:
     base: str
 
 
+def requirement_worktree_root(app_root: Path, docs_dir: Path) -> Path:
+    """业务根下的本需求工作树目录：worktree/<需求名>/。"""
+    slug = docs_dir.resolve().name
+    if not slug or slug in {".", ".."}:
+        raise WorktreeError(f"无法从需求目录得到工作树路径: {docs_dir}")
+    return app_root.resolve() / WORKTREE_DIRNAME / slug
+
+
 def flatten_repo_name(involved: str, app_root: Path) -> str:
     """工作树目录名：involved_repos 最后一段；`.` 用业务根目录名。"""
     text = str(involved or "").strip().replace("\\", "/").strip("/")
@@ -54,7 +51,7 @@ def flatten_repo_name(involved: str, app_root: Path) -> str:
 
 
 def worktree_names(involved_repos: list[str], app_root: Path) -> dict[str, str]:
-    """involved 路径 → 平铺目录名。重名或撞上文档目录时改用连字符路径。"""
+    """involved 路径 → 平铺目录名。重名时改用连字符路径。"""
     names: dict[str, str] = {}
     used: dict[str, str] = {}
     for raw in involved_repos:
@@ -62,12 +59,12 @@ def worktree_names(involved_repos: list[str], app_root: Path) -> dict[str, str]:
         if not involved:
             continue
         name = flatten_repo_name(involved, app_root)
-        if name in RESERVED_SPEC_NAMES or name in used:
+        if name in used:
             dashed = involved.replace("\\", "/").strip("/").replace("/", "-")
             if not dashed or dashed == ".":
                 dashed = f"repo-{name}"
             name = dashed
-        if name in RESERVED_SPEC_NAMES or name in used:
+        if name in used:
             raise WorktreeError(
                 f"工作树目录名冲突: {involved} → {name}（已占用: {used.get(name, name)}）"
             )
@@ -90,14 +87,15 @@ def ensure_requirement_worktrees(
         raise WorktreeError("工作分支为空或非法，无法准备工作树")
     docs_dir = docs_dir.resolve()
     app_root = app_root.resolve()
-    docs_dir.mkdir(parents=True, exist_ok=True)
+    worktree_root = requirement_worktree_root(app_root, docs_dir)
     names = worktree_names(list(involved_repos or []), app_root)
     prepared: list[RequirementWorktree] = []
     for involved, name in names.items():
         source = _resolve_source_repo(app_root, involved)
         base = resolve_base_branch(source, git_base_for_repo(git_base, involved))
         _ensure_original_on_base(source, base)
-        dest = docs_dir / name
+        dest = worktree_root / name
+        _relocate_legacy_worktree(source, docs_dir / name, dest)
         if branch == base:
             prepared.append(
                 RequirementWorktree(
@@ -121,7 +119,10 @@ def ensure_requirement_worktrees(
                 base=base,
             )
         )
-    _write_worktree_gitignore(docs_dir, [item.name for item in prepared if item.path != item.source])
+    created = [item for item in prepared if item.path != item.source]
+    if created:
+        _exclude_worktree_dir(app_root, created)
+        _clear_legacy_worktree_gitignore(docs_dir, [item.name for item in created])
     if prepared:
         logger.info(
             "工作树已就绪：%s",
@@ -130,26 +131,14 @@ def ensure_requirement_worktrees(
     return prepared
 
 
-def remove_requirement_worktrees(docs_dir: Path) -> None:
-    """去掉本需求目录下的工作树。--fresh 时调用。"""
+def remove_requirement_worktrees(*, app_root: Path, docs_dir: Path) -> None:
+    """去掉本需求工作树。--fresh 时调用。旧位置 spec/<需求名>/ 下的工作树一并移除。"""
     docs_dir = docs_dir.resolve()
-    if not docs_dir.is_dir():
-        return
-    for child in sorted(docs_dir.iterdir()):
-        if not child.is_dir() or child.name in RESERVED_SPEC_NAMES:
-            continue
-        if not _is_linked_worktree(child):
-            continue
-        source = _worktree_source(child)
-        if source is None:
-            logger.warning("工作树 %s 找不到主仓库，跳过移除", child)
-            continue
-        result = _git(source, "worktree", "remove", "--force", str(child))
-        if result.returncode != 0:
-            raise WorktreeError(
-                f"移除工作树失败 {child}: {(result.stderr or result.stdout).strip()}"
-            )
-        logger.info("已移除工作树 %s", child)
+    app_root = app_root.resolve()
+    _remove_linked_worktrees(requirement_worktree_root(app_root, docs_dir))
+    if docs_dir.is_dir():
+        _remove_linked_worktrees(docs_dir)
+        _clear_legacy_worktree_gitignore(docs_dir, [])
 
 
 def planned_code_dirs(
@@ -163,13 +152,14 @@ def planned_code_dirs(
     """后续节点改代码的目录，顺序与 involved_repos 一致。"""
     app_root = app_root.resolve()
     docs_dir = docs_dir.resolve()
+    worktree_root = requirement_worktree_root(app_root, docs_dir)
     names = worktree_names(list(involved_repos or []), app_root)
     branch = git_branch.strip()
     paths: list[Path] = []
     for involved, name in names.items():
         source = _resolve_source_repo(app_root, involved)
         base = resolve_base_branch(source, git_base_for_repo(git_base, involved))
-        paths.append(source if branch == base else docs_dir / name)
+        paths.append(source if branch == base else worktree_root / name)
     return paths
 
 
@@ -224,6 +214,46 @@ def _ensure_original_on_base(source: Path, base: str) -> None:
         )
 
 
+def _relocate_legacy_worktree(source: Path, legacy: Path, dest: Path) -> None:
+    """把误建在需求文档目录里的工作树挪到业务根 worktree/ 下。"""
+    if legacy.resolve() == dest.resolve():
+        return
+    if not legacy.exists() or not _is_linked_worktree(legacy) or not _worktree_belongs_to(source, legacy):
+        return
+    if dest.exists():
+        raise WorktreeError(f"工作树目标已存在，无法从 {legacy} 挪到 {dest}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    result = _git(source, "worktree", "move", str(legacy), str(dest))
+    if result.returncode != 0:
+        raise WorktreeError(
+            f"挪动工作树失败 {legacy} → {dest}: {(result.stderr or result.stdout).strip()}"
+        )
+    logger.info("已把工作树从 %s 挪到 %s", legacy, dest)
+
+
+def _remove_linked_worktrees(root: Path) -> None:
+    if not root.is_dir():
+        return
+    for child in sorted(root.iterdir()):
+        if not child.is_dir() or not _is_linked_worktree(child):
+            continue
+        source = _worktree_source(child)
+        if source is None:
+            logger.warning("工作树 %s 找不到主仓库，跳过移除", child)
+            continue
+        result = _git(source, "worktree", "remove", "--force", str(child))
+        if result.returncode != 0:
+            raise WorktreeError(
+                f"移除工作树失败 {child}: {(result.stderr or result.stdout).strip()}"
+            )
+        logger.info("已移除工作树 %s", child)
+    if root.is_dir() and not any(root.iterdir()):
+        root.rmdir()
+        parent = root.parent
+        if parent.name == WORKTREE_DIRNAME and parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+
+
 def _ensure_worktree(source: Path, dest: Path, branch: str, base: str) -> None:
     if dest.exists():
         if _worktree_matches(source, dest, branch):
@@ -264,19 +294,61 @@ def _ensure_worktree(source: Path, dest: Path, branch: str, base: str) -> None:
         )
 
 
-def _write_worktree_gitignore(docs_dir: Path, names: list[str]) -> None:
-    if not names:
-        return
+def _clear_legacy_worktree_gitignore(docs_dir: Path, names: list[str]) -> None:
     path = docs_dir / ".gitignore"
-    existing = path.read_text(encoding="utf-8") if path.is_file() else ""
-    lines = existing.splitlines()
-    missing = [f"/{name}/" for name in names if f"/{name}/" not in lines and name not in lines]
-    if not missing and _GITIGNORE_HEADER in existing:
+    if not path.is_file():
         return
-    block = [_GITIGNORE_HEADER, *missing]
+    existing = path.read_text(encoding="utf-8")
+    if _LEGACY_GITIGNORE_HEADER not in existing:
+        return
+    drop = {_LEGACY_GITIGNORE_HEADER, *names, *[f"/{name}/" for name in names]}
+    kept = [line for line in existing.splitlines() if line.strip() not in drop and line.strip()]
+    # 旧文件只含工作树忽略规则时，名字参数为空也整段清掉。
+    if not names:
+        kept = []
+        skipping = False
+        for line in existing.splitlines():
+            if line.strip() == _LEGACY_GITIGNORE_HEADER:
+                skipping = True
+                continue
+            if skipping and (not line.strip() or line.strip().startswith("/")):
+                continue
+            skipping = False
+            if line.strip():
+                kept.append(line)
+    if kept:
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    else:
+        path.unlink()
+
+
+def _exclude_worktree_dir(app_root: Path, created: list[RequirementWorktree]) -> None:
+    """业务根本身是 git 仓库时，避免 worktree/ 出现在原始目录的未跟踪文件里。"""
+    roots = {app_root.resolve()}
+    roots.update(item.source.resolve() for item in created)
+    worktree_home = (app_root / WORKTREE_DIRNAME).resolve()
+    for repo in roots:
+        try:
+            worktree_home.relative_to(repo)
+        except ValueError:
+            continue
+        _append_local_exclude(repo, _EXCLUDE_LINE)
+
+
+def _append_local_exclude(repo: Path, line: str) -> None:
+    git_dir = _git(repo, "rev-parse", "--git-dir")
+    if git_dir.returncode != 0:
+        return
+    path = Path(git_dir.stdout.strip())
+    if not path.is_absolute():
+        path = (repo / path).resolve()
+    exclude = path / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    existing = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+    if line in existing.splitlines():
+        return
     text = existing.rstrip()
-    addition = "\n".join(block)
-    path.write_text((text + "\n\n" if text else "") + addition + "\n", encoding="utf-8")
+    exclude.write_text((text + "\n" if text else "") + line + "\n", encoding="utf-8")
 
 
 def _branch_exists(repo: Path, branch: str) -> bool:

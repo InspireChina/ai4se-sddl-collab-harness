@@ -364,7 +364,7 @@ class DevWorkflow:
 
         if fresh and docs_path.exists():
             try:
-                remove_requirement_worktrees(docs_path)
+                remove_requirement_worktrees(app_root=app_root, docs_dir=docs_path)
             except WorktreeError as exc:
                 raise SystemExit(f"错误: {exc}") from exc
             for path in docs_path.rglob("*.md"):

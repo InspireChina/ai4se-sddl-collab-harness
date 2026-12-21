@@ -1523,13 +1523,14 @@ def _intent_and_repo_context(
                 git_base=git_base,
             )
         except WorktreeError:
+            slug = docs_dir.name
             targets = [
-                docs_dir / (Path(str(item).replace("\\", "/")).name or "repo")
+                app_root / "worktree" / slug / (Path(str(item).replace("\\", "/")).name or "repo")
                 for item in repos
             ]
         worktrees_text = "、".join(_prompt_rel_path(path, anchor_dir) for path in targets) or "（无）"
     elif repos is None:
-        worktrees_text = "（意图确认后，引擎在本需求目录下为各仓库平铺工作树）"
+        worktrees_text = "（意图确认后，引擎在业务根 worktree/<需求名>/ 下为各仓库平铺工作树）"
     else:
         worktrees_text = "（无）"
 
