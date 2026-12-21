@@ -60,7 +60,7 @@ from ..role_output import (
 )
 from ..phase_gate import (
     PHASE_CONFIGS,
-    design_test_cases_ready_for_plan,
+    design_test_cases_ready,
     get_phase_config,
     insert_resume_inject,
     phase_complete,
@@ -69,6 +69,7 @@ from ..phase_gate import (
     plan_session_complete,
     requirements_logical_name,
     resolve_doc_path,
+    split_tasks_complete,
 )
 from ..state import DevWorkflowState
 
@@ -855,6 +856,8 @@ class NodeRunner:
         if node_id in _PHASE_NODE_IDS:
             if node_id == "plan_session":
                 return lambda: plan_session_complete(docs_dir, state)
+            if node_id == "split_tasks":
+                return lambda: split_tasks_complete(docs_dir, state)
             return lambda: phase_complete(docs_dir, node_id, state)
         return lambda: _node_output_complete(node_id, output_path)
 
@@ -948,6 +951,9 @@ class NodeRunner:
         if node_id == "plan_session":
             ready = plan_session_complete(docs_dir, state)
             next_node = "split_tasks" if ready else "plan_session"
+        elif node_id == "split_tasks":
+            ready = split_tasks_complete(docs_dir, state)
+            next_node = "implement_code" if ready else "split_tasks"
         elif node_id in PHASE_CONFIGS:
             cfg = PHASE_CONFIGS[node_id]
             if cfg.requires_approval:
@@ -1009,7 +1015,7 @@ class NodeRunner:
         ready = phase_content_ready(docs_dir, node_id, state)
         if node_id == "design_test_cases":
             # reopen 旧用例未对照本 change 前不算就绪，禁止在此盖 reviewed_changes
-            ready = design_test_cases_ready_for_plan(docs_dir, state)
+            ready = design_test_cases_ready(docs_dir, state)
         if not ready:
             return {"last_error": f"{node_id} 产出未就绪（{output_path}）"}
 
@@ -1091,7 +1097,7 @@ class NodeRunner:
         for path in paths:
             write_reviewed_changes(path, review_refs)
         # 用例 reviewed_changes 只由 design_test_cases 采纳/定稿写入；
-        # 禁止 plan_session 顺带盖戳，否则 reopen 会把未对照变更的旧用例当成已复核。
+        # 禁止 split_tasks 顺带盖戳，否则 reopen 会把未对照变更的旧用例当成已复核。
 
     def _testcase_delegation_block(self, state: DevWorkflowState) -> str:
         docs_dir = self._resolve_docs_dir(state)
@@ -1106,10 +1112,10 @@ class NodeRunner:
         )
         output_label = _prompt_rel_path(output_path, anchor)
         # reopen 且已有用例、尚未复核本 change：不能 ready_note，须拉起带 inject 的 subagent
-        if design_test_cases_ready_for_plan(docs_dir, state):
+        if design_test_cases_ready(docs_dir, state):
             return testcase_ready_note(output_label)
 
-        tool_name = self.workflow_config.nodes["plan_session"].tool
+        tool_name = self.workflow_config.nodes["split_tasks"].tool
         test_prompt = self._render_node_prompt("design_test_cases", state)
         prompt_file = save_node_prompt(
             test_prompt,
@@ -1404,7 +1410,7 @@ class NodeRunner:
         context["plain_language_hard_gate"] = self._load_prompt(
             "prompts/plain_language_hard_gate.md"
         )
-        if node_cfg.node_id == "plan_session":
+        if node_cfg.node_id == "split_tasks":
             context["subagent_delegation"] = self._testcase_delegation_block(state)
 
         return context

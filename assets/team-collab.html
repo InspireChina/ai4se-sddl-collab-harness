@@ -379,27 +379,51 @@
 
   <div class="note" style="left:1080px;top:520px;width:236px;">落盘 <b>intent/</b>（本地缓存，不提交公共仓库）；后续 plan → 提交均读取。</div>
 
-  <!-- 3 plan + 用例 -->
+  <!-- 3 plan -->
   <div class="card dev" style="left:84px;top:752px;width:380px;height:240px;padding:12px 14px 12px 16px;">
     <div class="bar" style="background:#2563EB"></div>
     <div class="tagrow"><span class="tag">工作流 · plan 阶段</span><span class="num">3</span></div>
-    <div class="ctitle" style="margin-top:2px;font-size:18px;line-height:24px;">plan ∥ 测试用例并行</div>
+    <div class="ctitle" style="margin-top:2px;font-size:18px;line-height:24px;">plan 定稿</div>
     <div class="par" style="margin-top:4px;">
       <span class="pn"><em>主</em>·plan</span>
-      <span class="psym">∥</span>
-      <span class="pn"><em>sub</em>·用例</span>
       <span class="psym">·</span>
       <span class="rv dev"><em>plan</em>自评</span>
-      <span class="rv qa"><em>用例</em>QA</span>
     </div>
-    <div class="prompts"><div class="ph">harness内置prompts</div><span>02_plan_session.md</span><span>02_plan_session.auto.md</span><span>02_design_test_cases.md</span><span>02_design_test_cases.auto.md</span></div>
+    <div class="prompts"><div class="ph">harness内置prompts</div><span>02_plan_session.md</span><span>02_plan_session.auto.md</span></div>
   </div>
 
   <div class="slot" style="left:830px;top:752px;width:208px;height:240px;">
     <div class="sh">PLAN</div>
     <div class="files">
       <div class="sf">02-plan-*.md</div>
+    </div>
+    <div class="pills">
+      <div class="pill v1">v1 · 开发 push</div>
+    </div>
+  </div>
+
+  <!-- 4 任务与编码 -->
+  <div class="card dev" style="left:84px;top:1008px;width:380px;height:240px;padding:12px 14px 12px 16px;">
+    <div class="bar" style="background:#2563EB"></div>
+    <div class="tagrow"><span class="tag">工作流 · task / code</span><span class="num">4</span></div>
+    <div class="ctitle" style="margin-top:2px;font-size:18px;line-height:24px;">task ∥ 测试用例并行</div>
+    <div class="par" style="margin-top:4px;">
+      <span class="pn"><em>主</em>·task</span>
+      <span class="psym">∥</span>
+      <span class="pn"><em>sub</em>·用例</span>
+      <span class="psym">·</span>
+      <span class="rv qa"><em>用例</em>QA</span>
+    </div>
+    <div class="cbody">定稿 plan 后拆任务；用例对照计划生成。进实现前须用例写完标记</div>
+    <div class="prompts"><div class="ph">harness内置prompts</div><span>03_split_tasks.md</span><span>03_split_tasks.auto.md</span><span>02_design_test_cases.md</span><span>02_design_test_cases.auto.md</span><span>04_implement_code.md</span></div>
+  </div>
+
+  <div class="slot" style="left:830px;top:1008px;width:208px;height:240px;">
+    <div class="sh">TASK / CODE</div>
+    <div class="files">
+      <div class="sf">03-tasks-*.md</div>
       <div class="sf">02-test-cases.md</div>
+      <div class="sf">04-implementation-*.md</div>
     </div>
     <div class="pills">
       <div class="pill v1">v1 · 开发 push</div>
@@ -407,30 +431,10 @@
     </div>
   </div>
 
-  <div class="card gate qa" style="left:1080px;top:752px;width:236px;height:240px;">
+  <div class="card gate qa" style="left:1080px;top:1008px;width:236px;height:240px;">
     <div class="tagrow"><span class="gtag">QA</span><span class="okchip"><svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 6.4 L4.8 9 L10 3.2" stroke="#0B7355" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>approved</span></div>
     <div class="ctitle">评审测试用例</div>
-    <div class="cbody">核对覆盖度与边界 → 确认定稿<br>不阻塞 task / code</div>
-  </div>
-
-  <!-- 4 任务与编码 -->
-  <div class="card dev" style="left:84px;top:1008px;width:380px;height:200px;padding:14px 16px 10px 18px;">
-    <div class="bar" style="background:#2563EB"></div>
-    <div class="tagrow"><span class="tag">工作流 · task / code</span><span class="num">4</span></div>
-    <div class="ctitle">任务拆解与编码</div>
-    <div class="cbody">plan 自评后即可推进，不等待 QA</div>
-    <div class="prompts"><div class="ph">harness内置prompts</div><span>03_split_tasks.md</span><span>03_split_tasks.auto.md</span><span>04_implement_code.md</span><span>04_implement_code.auto.md</span></div>
-  </div>
-
-  <div class="slot" style="left:830px;top:1008px;width:208px;height:200px;">
-    <div class="sh">TASK / CODE</div>
-    <div class="files">
-      <div class="sf">03-tasks-*.md</div>
-      <div class="sf">04-implementation-*.md</div>
-    </div>
-    <div class="pills">
-      <div class="pill v1">v1 · 开发 push</div>
-    </div>
+    <div class="cbody">核对覆盖度与边界 → 确认定稿<br>不阻塞编码，但实现前须有写完标记</div>
   </div>
 
   <!-- 5 测试 -->

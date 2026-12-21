@@ -33,6 +33,7 @@ REOPEN_INJECT_PROMPT = "prompts/reopen_inject.md"
 REVIEWED_CHANGES_KEY = "reviewed_changes"
 
 # 节点顺序（intent 单独处理）
+# design_test_cases 挂在 split_tasks 内；cascade 上仍紧随 plan，因用例主要对照定稿计划
 REOPEN_CASCADE = (
     "analyze_requirements",
     "plan_session",
@@ -44,7 +45,7 @@ REOPEN_CASCADE = (
     "commit_code",
 )
 
-# 图上可直接 resume 的节点（design_test_cases 挂在 plan_session 内，不是独立图节点）
+# 图上可直接 resume 的节点（design_test_cases 挂在 split_tasks 内，不是独立图节点）
 REOPEN_GRAPH_NODES = (
     "analyze_requirements",
     "identify_intent",
@@ -794,7 +795,9 @@ def node_had_prior_output(docs_dir: Path, node_id: str, *, role: str = "") -> bo
     if node_id == "identify_intent":
         return False
     if node_id == "plan_session":
-        if _collect_stage_paths(docs_dir, "plan_session", role):
+        return bool(_collect_stage_paths(docs_dir, "plan_session", role))
+    if node_id == "split_tasks":
+        if _collect_stage_paths(docs_dir, "split_tasks", role):
             return True
         return bool(_collect_stage_paths(docs_dir, "design_test_cases", role))
     paths = _node_paths_for_review(docs_dir, node_id, role)
@@ -846,7 +849,12 @@ def _node_reviewed_current(
 def _phase_ready_for_skip(
     docs_dir: Path, node_id: str, *, role: str = ""
 ) -> bool:
-    from .phase_gate import phase_complete, plan_session_complete, requirements_complete
+    from .phase_gate import (
+        phase_complete,
+        plan_session_complete,
+        requirements_complete,
+        split_tasks_complete,
+    )
 
     state: dict[str, Any] = {"run_mode": "reopen", "auto": False}
     if role:
@@ -857,6 +865,8 @@ def _phase_ready_for_skip(
         return True
     if node_id == "plan_session":
         return plan_session_complete(docs_dir, state)
+    if node_id == "split_tasks":
+        return split_tasks_complete(docs_dir, state)
     if node_id == "design_test_cases":
         from .phase_gate import phase_content_ready
 
@@ -900,9 +910,9 @@ def resolve_reopen_start(
     any_reviewed = False
     last_ok = ""
     for node_id in scan:
-        # plan_session 还要用例文件也记下本 change（若已有用例文件）
+        # split_tasks 还要用例文件也记下本 change（若已有用例文件）
         reviewed = _node_reviewed_current(docs_dir, node_id, change_ref, role=role)
-        if node_id == "plan_session":
+        if node_id == "split_tasks":
             tc_paths = _collect_stage_paths(docs_dir, "design_test_cases", role)
             if tc_paths:
                 reviewed = reviewed and _node_reviewed_current(
