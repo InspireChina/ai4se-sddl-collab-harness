@@ -827,6 +827,7 @@ def test_testcase_delegation_reopen_waits_for_reviewed_changes(
         "cursor", prompt, "../plan/02-test-cases.md"
     )
     assert "test_cases_approval.status: pending" in plain
+    assert "tasks_approval" in plain
     assert "reopen_impact.reviewed_changes" not in plain
 
 
@@ -911,6 +912,13 @@ def test_testcase_delegation_block_reopens_existing_cases(
                 prompt_file="prompts/02_plan_session.md",
                 output_file="02-plan.md",
             ),
+            "split_tasks": NodeConfig(
+                node_id="split_tasks",
+                name="任务",
+                tool="cursor",
+                prompt_file="prompts/03_split_tasks.md",
+                output_file="03-tasks.md",
+            ),
             "design_test_cases": NodeConfig(
                 node_id="design_test_cases",
                 name="用例",
@@ -940,7 +948,9 @@ def test_testcase_delegation_block_reopens_existing_cases(
     write_reviewed_changes(tc, ["changes/change-v1.md"])
     ready_block = runner._testcase_delegation_block(state)
     assert "不要启动 subagent" in ready_block
-    assert "启动动作（拉起用例）" not in ready_block
+    assert "不注入「启动动作（拉起用例）」" in ready_block
+    assert ready_block.strip().startswith("## 测试用例")
+    assert "立刻用 Task 工具启动" not in ready_block
 
 
 def test_change_status_progress(tmp_path: Path) -> None:

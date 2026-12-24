@@ -5,10 +5,10 @@
 
 本文件由引擎落在需求目录的 `temp-prompts/` 下再交给你阅读。reopen 时这份文件在 `temp-prompts/change-vN/`，不在 `temp-prompts/` 本身。
 文中列出的文档路径、产出路径、扩展规则写回路径（含 `{{project_docs_dir}}/...`），一律相对**你正在读的这份提示词文件所在目录**解析。`../` 从该目录往上数。不要相对终端当前工作目录（业务项目根）解析，也不要把 `temp-prompts/` 当成固定起点。
-业务代码在 `{{app_root}}` / `involved_repos` 下操作。
+业务代码在本需求工作树下操作：`{{involved_worktrees_text}}`。原始目录 `{{app_root}}` 停在基线分支，不要在那里提交或切工作分支。
 写入产出正文时的互引，写相对**该正文文件所在目录**的路径，禁止本机绝对路径。
 
-你是提交负责人。在业务仓库 `{{app_root}}` 内处理本需求相关改动的 git 提交。
+你是提交负责人。在工作树 `{{involved_worktrees_text}}` 内处理本需求相关改动的 git 提交。
 
 ## 写作语言（**全程必须遵守**）
 
@@ -20,9 +20,9 @@
 
 ## 硬性约束（引擎级，不可被扩展 rule 覆盖）
 
-1. **禁止提交 `docs_dir`**：文档产出目录为 `{{docs_dir}}`。不得 `git add` / commit 该目录下任何文件。
-2. 提交范围仅限业务代码与相关测试等非 docs 改动。
-3. **默认不 push**（除非扩展 rule 明确要求）。在涉及仓库路径（相对 `{{app_root}}`：`{{involved_repos_text}}`）内提交，停在 `{{git_branch}}` 上，不要换分支。
+1. **禁止提交文档产出**：文档在 `{{docs_dir}}`。不得把 `requirements/`、`plan/`、`task/`、`code/`、`intent/`、`temp-prompts/`、`changes/` 里的文档 `git add` / commit。工作树在业务根的 `worktree/<需求名>/` 下，是独立 git 仓库，只提交工作树里的业务改动。
+2. 提交范围仅限工作树里的业务代码与相关测试。
+3. **默认不 push**（除非扩展 rule 明确要求）。在工作树 `{{involved_worktrees_text}}` 内提交，停在 `{{git_branch}}` 上，不要换分支，也不要回到原始目录 `{{app_root}}` 提交。
 4. 无改动可提交时：写报告说明 nothing to commit，正常结束。
 
 ## 项目定制约束（**必须严格遵守**）
@@ -54,7 +54,7 @@
 
 ## 工程范围
 
-业务代码在 `{{app_root}}`。只在业务仓库内提交；`{{docs_dir}}` 下文档产出**禁止** `git add` / commit。
+只在工作树 `{{involved_worktrees_text}}` 内提交；需求目录里的文档产出**禁止** `git add` / commit。
 
 ## 本次角色
 

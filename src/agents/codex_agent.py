@@ -177,8 +177,8 @@ class CodexTool(AITool):
 
     @staticmethod
     def _plan_session_agent_flags(node_id: str | None) -> list[str]:
-        """计划会话要在会话内调用 spawn_agent，显式打开 multi_agent。"""
-        if node_id == "plan_session":
+        """任务拆分要在会话内调用 spawn_agent 写用例，显式打开 multi_agent。"""
+        if node_id == "split_tasks":
             return ["--enable", "multi_agent"]
         return []
 

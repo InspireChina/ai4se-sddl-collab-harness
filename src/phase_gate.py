@@ -111,7 +111,8 @@ PHASE_CONFIGS: dict[str, PhaseConfig] = {
         final_file="02-test-cases.md",
         approval_block="test_cases_approval",
         approval_state_key="test_cases_approved",
-        next_node="plan_session",
+        # 挂在 split_tasks 内异步生成；就绪后放行实现
+        next_node="implement_code",
         min_body_chars=200,
         requires_approval=False,
         allow_unresolved_checklist=True,
@@ -730,10 +731,10 @@ def _change_ref_from_state(state: DevWorkflowState) -> str:
     return ""
 
 
-def design_test_cases_ready_for_plan(
+def design_test_cases_ready(
     docs_dir: Path, state: DevWorkflowState
 ) -> bool:
-    """计划可收尾时用例侧条件。
+    """用例侧就绪：可离开 task、进入实现。
 
     首轮：用例报告已有 `test_cases_approval`（pending/approved）。
     reopen 且磁盘已有用例：还须本轮 change 已写入 `reopen_impact.reviewed_changes`，
@@ -761,16 +762,25 @@ def design_test_cases_ready_for_plan(
     return content_has_reviewed(text, change_ref)
 
 
+# 旧名兼容（计划并行用例时期）
+design_test_cases_ready_for_plan = design_test_cases_ready
+
+
 def plan_session_complete(docs_dir: Path, state: DevWorkflowState) -> bool:
-    """计划会话结束：`02-plan.md` 已确认，且用例已写完。
+    """计划会话结束：`02-plan.md` 已确认。用例改在 split_tasks 并行生成。"""
+    return phase_complete(docs_dir, "plan_session", state)
+
+
+def split_tasks_complete(docs_dir: Path, state: DevWorkflowState) -> bool:
+    """任务拆分结束：`03-tasks.md` 已确认，且用例已写完。
 
     用例写完的标志是 `test_cases_approval` 为 `pending`（已经生成）或 `approved`。
     不要求人已经把用例改成 `approved`。
     reopen 下已有用例时，还要本轮 change 已记入用例的 `reviewed_changes`。
     """
-    if not phase_complete(docs_dir, "plan_session", state):
+    if not phase_complete(docs_dir, "split_tasks", state):
         return False
-    return design_test_cases_ready_for_plan(docs_dir, state)
+    return design_test_cases_ready(docs_dir, state)
 
 
 def requirements_complete(docs_dir: Path, state: DevWorkflowState) -> bool:

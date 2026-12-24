@@ -15,6 +15,7 @@ from .parsers.approval_parser import (
     parse_commit_approval,
     parse_implementation_approval,
     parse_intent_approval,
+    git_base_ready,
     parse_intent_metadata,
     parse_plan_approval,
     parse_plan_git_branch,
@@ -28,7 +29,12 @@ from .parsers.clarification_parser import parse_clarification_checklist
 from .parsers.requirement_parser import parse_requirement_metadata
 from .parsers.test_report_parser import parse_test_passed
 from .parsers.workflow_status_parser import parse_workflow_status_file
-from .phase_gate import phase_complete, plan_session_complete, requirements_complete
+from .phase_gate import (
+    phase_complete,
+    plan_session_complete,
+    requirements_complete,
+    split_tasks_complete,
+)
 from .role_output import blocks_for_role, find_output
 
 logger = logging.getLogger(__name__)
@@ -119,6 +125,8 @@ def load_cached_intent(docs_dir: Path) -> dict | None:
     branch = meta.git_branch.strip()
     if not branch:
         return None
+    if not git_base_ready(meta.git_base, meta.involved_repos):
+        return None
     return {
         "delivery_role": meta.delivery_role,
         "delivery_blocks": list(meta.delivery_blocks or []),
@@ -149,7 +157,7 @@ def resume_node(docs_dir: Path, role: str, *, auto: bool = False) -> str:
         return "identify_intent"
     if not plan_session_complete(docs_dir, state):
         return "plan_session"
-    if not phase_complete(docs_dir, "split_tasks", state):
+    if not split_tasks_complete(docs_dir, state):
         return "split_tasks"
     return _code_resume(docs_dir, role)
 

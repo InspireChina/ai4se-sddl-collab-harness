@@ -8,12 +8,14 @@ from langgraph.graph import END, StateGraph
 from .config_loader import load_workflow_config
 from .nodes.node_runner import NodeRunner
 from .phase_gate import (
-    design_test_cases_ready_for_plan,
+    design_test_cases_ready,
     phase_complete,
     phase_content_ready,
     plan_session_complete,
     requirements_complete,
+    split_tasks_complete,
 )
+from .worktree import WorktreeError, ensure_requirement_worktrees, remove_requirement_worktrees
 from .requirement_dir import (
     path_for_state,
     resolve_app_root,
@@ -63,39 +65,16 @@ class DevWorkflow:
         return self.node_runner.run_node("identify_intent", state)
 
     def plan_session(self, state: DevWorkflowState) -> DevWorkflowState:
-        """一次交互会话写计划并完成澄清。用例由该工具自己的后台 subagent 写。"""
+        """一次交互会话写计划并完成澄清。用例改在 split_tasks 由后台 subagent 写。"""
         docs_dir = self._resolve_docs_path(state)
         # reopen：必须进节点做差异判定，不能因旧 approved 整段跳过
         if str(state.get("run_mode") or "") != "reopen" and plan_session_complete(
             docs_dir, state
         ):
-            logger.info("计划已确认且用例已就绪，跳过计划会话")
+            logger.info("计划已确认，跳过计划会话")
             return {"current_node": "plan_session"}
 
-        merged = self.node_runner.run_node("plan_session", state)
-        errors: list[str] = []
-        if merged.get("last_error"):
-            errors.append(str(merged["last_error"]))
-
-        adopted = self.node_runner.adopt_existing_output(
-            "design_test_cases", {**state, **merged}
-        )
-        if adopted.get("last_error") and design_test_cases_ready_for_plan(
-            docs_dir, {**state, **merged}
-        ):
-            adopted = {k: v for k, v in adopted.items() if k != "last_error"}
-        merged = self._merge_branch_updates(merged, adopted)
-
-        if not design_test_cases_ready_for_plan(
-            docs_dir, {**state, **merged}
-        ):
-            errors.append("design_test_cases 产出未就绪")
-        if errors:
-            merged["last_error"] = "; ".join(dict.fromkeys(errors))
-        elif "last_error" in merged:
-            merged["last_error"] = None
-        merged["current_node"] = "plan_session"
-        return merged
+        return self.node_runner.run_node("plan_session", state)
 
     @staticmethod
     def _merge_branch_updates(
@@ -116,7 +95,36 @@ class DevWorkflow:
         return result
 
     def split_tasks(self, state: DevWorkflowState) -> DevWorkflowState:
-        return self.node_runner.run_node("split_tasks", state)
+        """拆任务；用例由该工具自己的后台 subagent 并行写。"""
+        docs_dir = self._resolve_docs_path(state)
+        if str(state.get("run_mode") or "") != "reopen" and split_tasks_complete(
+            docs_dir, state
+        ):
+            logger.info("任务已确认且用例已就绪，跳过任务拆分")
+            return {"current_node": "split_tasks"}
+
+        merged = self.node_runner.run_node("split_tasks", state)
+        errors: list[str] = []
+        if merged.get("last_error"):
+            errors.append(str(merged["last_error"]))
+
+        adopted = self.node_runner.adopt_existing_output(
+            "design_test_cases", {**state, **merged}
+        )
+        if adopted.get("last_error") and design_test_cases_ready(
+            docs_dir, {**state, **merged}
+        ):
+            adopted = {k: v for k, v in adopted.items() if k != "last_error"}
+        merged = self._merge_branch_updates(merged, adopted)
+
+        if not design_test_cases_ready(docs_dir, {**state, **merged}):
+            errors.append("design_test_cases 产出未就绪")
+        if errors:
+            merged["last_error"] = "; ".join(dict.fromkeys(errors))
+        elif "last_error" in merged:
+            merged["last_error"] = None
+        merged["current_node"] = "split_tasks"
+        return merged
 
     def implement_code(self, state: DevWorkflowState) -> DevWorkflowState:
         return self.node_runner.run_node("implement_code", state)
@@ -181,7 +189,7 @@ class DevWorkflow:
 
     def _route_after_split_tasks(self, state: DevWorkflowState) -> str:
         docs_dir = self._resolve_docs_path(state)
-        if phase_complete(docs_dir, "split_tasks", state):
+        if split_tasks_complete(docs_dir, state):
             return "implement_code"
         return END
 
@@ -355,6 +363,10 @@ class DevWorkflow:
         docs_path = resolve_docs_path(self._content_base(), resolved_docs_dir)
 
         if fresh and docs_path.exists():
+            try:
+                remove_requirement_worktrees(app_root=app_root, docs_dir=docs_path)
+            except WorktreeError as exc:
+                raise SystemExit(f"错误: {exc}") from exc
             for path in docs_path.rglob("*.md"):
                 if path.name == "00-requirement.md":
                     continue
@@ -503,6 +515,16 @@ class DevWorkflow:
                     note=f"reopen resume from {start_node} ({reopen_plan.note})",
                 )
         if cached:
+            try:
+                ensure_requirement_worktrees(
+                    app_root=app_root,
+                    docs_dir=docs_path,
+                    involved_repos=list(cached.get("involved_repos") or []),
+                    git_branch=str(cached.get("git_branch") or ""),
+                    git_base=cached.get("git_base") or "",
+                )
+            except WorktreeError as exc:
+                raise SystemExit(f"错误: {exc}") from exc
             initial.update(
                 {
                     "delivery_role": cached_role,
@@ -510,7 +532,7 @@ class DevWorkflow:
                     "role_basis": str(cached.get("role_basis") or ""),
                     "involved_repos": list(cached.get("involved_repos") or []),
                     "git_branch": str(cached.get("git_branch") or ""),
-                    "git_base": str(cached.get("git_base") or ""),
+                    "git_base": cached.get("git_base") or "",
                     "intent_approved": True,
                     "completed_nodes": ["identify_intent"],
                 }

@@ -29,6 +29,9 @@ from ..ai_rules_loader import (
 )
 from ..parsers.clarification_parser import parse_clarification_checklist
 from ..parsers.approval_parser import (
+    format_git_base,
+    git_base_ready,
+    git_base_yaml_value,
     parse_intent_approval,
     parse_intent_metadata,
     parse_plan_approval,
@@ -46,6 +49,7 @@ from ..parsers.requirement_parser import RequirementMetadata, parse_requirement_
 from ..parsers.test_report_parser import parse_test_passed, verify_report_ready
 from ..parsers.workflow_status_parser import WorkflowStatus, upsert_workflow_status
 from ..router import persist_intent
+from ..worktree import WorktreeError, ensure_requirement_worktrees, planned_code_dirs
 from ..role_output import (
     ROLE_SCOPED_OUTPUTS,
     find_output,
@@ -56,7 +60,7 @@ from ..role_output import (
 )
 from ..phase_gate import (
     PHASE_CONFIGS,
-    design_test_cases_ready_for_plan,
+    design_test_cases_ready,
     get_phase_config,
     insert_resume_inject,
     phase_complete,
@@ -65,6 +69,7 @@ from ..phase_gate import (
     plan_session_complete,
     requirements_logical_name,
     resolve_doc_path,
+    split_tasks_complete,
 )
 from ..state import DevWorkflowState
 
@@ -780,6 +785,30 @@ class NodeRunner:
                 "intent_approved": False,
                 "last_error": "意图未写入 git_branch",
             }
+        if not git_base_ready(meta.git_base, meta.involved_repos):
+            return {
+                "current_node": node_cfg.node_id,
+                "intent_approved": False,
+                "last_error": "意图未写入 git_base",
+            }
+        app_root = resolve_app_root(
+            self.project_root,
+            (state or {}).get("app_root") or self.workflow_config.app_root,
+        )
+        try:
+            ensure_requirement_worktrees(
+                app_root=app_root,
+                docs_dir=docs_dir,
+                involved_repos=list(meta.involved_repos or []),
+                git_branch=branch,
+                git_base=meta.git_base,
+            )
+        except WorktreeError as exc:
+            return {
+                "current_node": node_cfg.node_id,
+                "intent_approved": False,
+                "last_error": str(exc),
+            }
         persist_intent(docs_dir, text)
         logger.info(
             "意图已确认：role=%s repos=%s branch=%s（已落盘 intent/，本地不提交）",
@@ -827,6 +856,8 @@ class NodeRunner:
         if node_id in _PHASE_NODE_IDS:
             if node_id == "plan_session":
                 return lambda: plan_session_complete(docs_dir, state)
+            if node_id == "split_tasks":
+                return lambda: split_tasks_complete(docs_dir, state)
             return lambda: phase_complete(docs_dir, node_id, state)
         return lambda: _node_output_complete(node_id, output_path)
 
@@ -920,6 +951,9 @@ class NodeRunner:
         if node_id == "plan_session":
             ready = plan_session_complete(docs_dir, state)
             next_node = "split_tasks" if ready else "plan_session"
+        elif node_id == "split_tasks":
+            ready = split_tasks_complete(docs_dir, state)
+            next_node = "implement_code" if ready else "split_tasks"
         elif node_id in PHASE_CONFIGS:
             cfg = PHASE_CONFIGS[node_id]
             if cfg.requires_approval:
@@ -981,7 +1015,7 @@ class NodeRunner:
         ready = phase_content_ready(docs_dir, node_id, state)
         if node_id == "design_test_cases":
             # reopen 旧用例未对照本 change 前不算就绪，禁止在此盖 reviewed_changes
-            ready = design_test_cases_ready_for_plan(docs_dir, state)
+            ready = design_test_cases_ready(docs_dir, state)
         if not ready:
             return {"last_error": f"{node_id} 产出未就绪（{output_path}）"}
 
@@ -1063,7 +1097,7 @@ class NodeRunner:
         for path in paths:
             write_reviewed_changes(path, review_refs)
         # 用例 reviewed_changes 只由 design_test_cases 采纳/定稿写入；
-        # 禁止 plan_session 顺带盖戳，否则 reopen 会把未对照变更的旧用例当成已复核。
+        # 禁止 split_tasks 顺带盖戳，否则 reopen 会把未对照变更的旧用例当成已复核。
 
     def _testcase_delegation_block(self, state: DevWorkflowState) -> str:
         docs_dir = self._resolve_docs_dir(state)
@@ -1078,10 +1112,10 @@ class NodeRunner:
         )
         output_label = _prompt_rel_path(output_path, anchor)
         # reopen 且已有用例、尚未复核本 change：不能 ready_note，须拉起带 inject 的 subagent
-        if design_test_cases_ready_for_plan(docs_dir, state):
+        if design_test_cases_ready(docs_dir, state):
             return testcase_ready_note(output_label)
 
-        tool_name = self.workflow_config.nodes["plan_session"].tool
+        tool_name = self.workflow_config.nodes["split_tasks"].tool
         test_prompt = self._render_node_prompt("design_test_cases", state)
         prompt_file = save_node_prompt(
             test_prompt,
@@ -1199,7 +1233,7 @@ class NodeRunner:
             "output_ai_review": hint("06-ai-review.md"),
             "output_commit": hint("07-commit.md"),
             "git_branch": str(state.get("git_branch") or ""),
-            "git_base": str(state.get("git_base") or ""),
+            "git_base": format_git_base(state.get("git_base") or ""),
             "requirement_slug": str(state.get("requirement_slug") or docs_dir.name),
             "requirement_type": str(state.get("requirement_type") or ""),
             "role_scope": format_role_scope(
@@ -1338,7 +1372,14 @@ class NodeRunner:
             )
             context.update(meta.to_context())
 
-        context.update(_intent_and_repo_context(state))
+        context.update(
+            _intent_and_repo_context(
+                state,
+                docs_dir=docs_dir,
+                app_root=app_root,
+                anchor_dir=anchor_dir,
+            )
+        )
         involved_repos = state.get("involved_repos")
         metadata_present = involved_repos is not None
         references = materialize_rule_references(
@@ -1369,7 +1410,7 @@ class NodeRunner:
         context["plain_language_hard_gate"] = self._load_prompt(
             "prompts/plain_language_hard_gate.md"
         )
-        if node_cfg.node_id == "plan_session":
+        if node_cfg.node_id == "split_tasks":
             context["subagent_delegation"] = self._testcase_delegation_block(state)
 
         return context
@@ -1450,8 +1491,14 @@ def _intent_result_path(docs_dir: Path) -> Path:
     return docs_dir / "temp-prompts" / "identify_intent.result.md"
 
 
-def _intent_and_repo_context(state: DevWorkflowState) -> dict[str, str]:
-    """计划提示词用的已确认分支与仓库列表。分支名不由引擎推荐。"""
+def _intent_and_repo_context(
+    state: DevWorkflowState,
+    *,
+    docs_dir: Path,
+    app_root: Path,
+    anchor_dir: Path,
+) -> dict[str, str]:
+    """计划提示词用的已确认分支、原始仓库和工作树路径。分支名不由引擎推荐。"""
     repos = state.get("involved_repos")
     if repos is None:
         repos_text = "（尚未确认）"
@@ -1463,11 +1510,37 @@ def _intent_and_repo_context(state: DevWorkflowState) -> dict[str, str]:
         repos_text = "、".join(str(item) for item in repos)
         repos_yaml = "\n".join(f"  - {item}" for item in repos)
 
+    branch = str(state.get("git_branch") or "").strip()
+    git_base = state.get("git_base") or ""
+    base = format_git_base(git_base)
+    if repos and branch:
+        try:
+            targets = planned_code_dirs(
+                app_root=app_root,
+                docs_dir=docs_dir,
+                involved_repos=list(repos),
+                git_branch=branch,
+                git_base=git_base,
+            )
+        except WorktreeError:
+            slug = docs_dir.name
+            targets = [
+                app_root / "worktree" / slug / (Path(str(item).replace("\\", "/")).name or "repo")
+                for item in repos
+            ]
+        worktrees_text = "、".join(_prompt_rel_path(path, anchor_dir) for path in targets) or "（无）"
+    elif repos is None:
+        worktrees_text = "（意图确认后，引擎在业务根 worktree/<需求名>/ 下为各仓库平铺工作树）"
+    else:
+        worktrees_text = "（无）"
+
     return {
         "involved_repos_text": repos_text,
         "involved_repos_yaml": repos_yaml,
-        "git_branch": str(state.get("git_branch") or ""),
-        "git_base": str(state.get("git_base") or ""),
+        "involved_worktrees_text": worktrees_text,
+        "git_branch": branch,
+        "git_base": base,
+        "git_base_yaml": git_base_yaml_value(git_base) if branch else "",
     }
 
 
@@ -1480,6 +1553,8 @@ def _confirmed_intent_text(content: str) -> str:
     if meta.involved_repos is None:
         return ""
     if not meta.git_branch.strip():
+        return ""
+    if not git_base_ready(meta.git_base, meta.involved_repos):
         return ""
     return content
 

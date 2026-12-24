@@ -127,6 +127,14 @@ def test_load_cached_intent_rejects_missing_branch(tmp_path: Path) -> None:
     assert load_cached_intent(docs) is None
 
 
+def test_load_cached_intent_rejects_missing_base(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    docs.mkdir(parents=True)
+    text = _intent_text().replace("git_base: main\n", "git_base: \n")
+    persist_intent(docs, text)
+    assert load_cached_intent(docs) is None
+
+
 def test_clear_intent_cache(tmp_path: Path) -> None:
     docs = tmp_path / "spec" / "demo"
     docs.mkdir(parents=True)
@@ -159,3 +167,19 @@ def test_determine_start_node_invalid_cache_falls_back(tmp_path: Path) -> None:
     _write_requirements(docs)
     persist_intent(docs, _intent_text(approved=False))
     assert determine_start_node(docs, auto=False) == "identify_intent"
+
+
+def test_load_cached_intent_accepts_per_repo_base(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    docs.mkdir(parents=True)
+    text = _intent_text().replace(
+        "involved_repos:\n  - services/demo\n",
+        "involved_repos:\n  - services/demo\n  - web\n",
+    ).replace(
+        "git_base: main\n",
+        "git_base:\n  services/demo: main\n  web: master\n",
+    )
+    persist_intent(docs, text)
+    cached = load_cached_intent(docs)
+    assert cached is not None
+    assert cached["git_base"] == {"services/demo": "main", "web": "master"}
