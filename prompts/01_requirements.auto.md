@@ -37,6 +37,8 @@
 
 {{ai_rules}}
 
+不要改 `{{project_docs_dir}}/common_extend_rules/` 或 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`。
+
 **合规要求**：上述定制约束在本节点全程有效；写入文件前须确认内容与约束一致。
 
 ## 参考文档（开始前必须通读；提示词不内嵌正文）
@@ -227,7 +229,7 @@ user_note: "无人值守自动确认"
 
 ### 阶段 4：自动确认
 
-写完定稿后确认 `requirement_approval.status: approved` 与 checklist 无 pending。**不要**询问用户是否确认。
+写完定稿且 checklist 无 pending 后，**不要**询问用户是否确认，也先不要写 `approved`。先重写 `{{requirement_summary_path}}`。只写三节，每节几句话：需求背景、要做什么事、相关需求。相关需求没有就写「无」。不要写主流程、关键规则、不做的事、边界、澄清清单、现状、路径或用户故事全文。按这次定稿重写。摘要写完，再把 `requirement_approval.status` 写成 `approved`。
 
 ## 写作约束
 

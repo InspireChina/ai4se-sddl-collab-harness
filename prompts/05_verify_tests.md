@@ -58,13 +58,7 @@
 
 {{ai_rules}}
 
-### 用户反馈 → 扩展 rule 修订（**必须遵守**）
-
-当用户在本会话中**明确提出反馈/修正意见**（针对项目规范、约定、分层、复用、测试策略等；单纯「确认 / 继续 / 没问题」不算）时：
-
-1. **按需读取**：只打开上面「项目定制约束」里列出的文件。意图已确认的涉及仓库以外不要读。要改规则时写回 `{{project_docs_dir}}/common_extend_rules/` 或 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`，不要只改 references 副本。
-2. **归属判断** → **先找冲突再改（禁止一味追加）** → **先确认再写入**；跨仓库写入 `common_extend_rules/`，单仓库写入 `repos/<仓库名>/extend_rules/`（过长先压缩再确认）。
-3. **范围**：公共规则只写 `{{project_docs_dir}}/common_extend_rules/`，仓库规则只写对应 `extend_rules/`。勿改引擎 `prompts/`。
+{{extend_rule_revision}}
 
 ## 工程范围
 

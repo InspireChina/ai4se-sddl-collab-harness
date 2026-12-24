@@ -36,20 +36,7 @@
 
 {{ai_rules}}
 
-### 用户反馈 → 扩展 rule 修订（**必须遵守**）
-
-当用户在本会话中**明确提出反馈/修正意见**（针对项目规范、约定、分层、复用、测试策略等；单纯「确认 / 继续 / 没问题」不算）时：
-
-1. **按需读取**：只打开上面「项目定制约束」里列出的文件。计划 `plan_metadata.involved_repos` 没点名的仓库不要读。要改规则时写回 `{{project_docs_dir}}/common_extend_rules/` 或 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`，不要只改 references 副本。
-2. **归属判断**：判断反馈应归入哪一个 rule 文件，并简要说明依据。
-3. **先找冲突，再改（禁止一味追加）**：
-   - 对照用户要求与目标 rule **现有条款**，标出冲突、重复、过时或相反的表述；
-   - 优先**修订/合并/删除**冲突条款，使 rule 与用户要求一致；**不要**在未消解冲突时只在文末追加新提示词；
-   - 仅当确无对应条款、且与现有条文无矛盾时，才新增条目。
-4. **先确认再写入**：**禁止**在用户明确同意前改写任何 rule 文件。须向用户展示：目标文件、冲突点摘要、拟修订前后对比（或拟删除/合并说明）；确认后再落盘。
-5. **无法归属时**：跨仓库的约定写入 `{{project_docs_dir}}/common_extend_rules/`；只属于某个仓库的约定写入 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`。落盘前先征求确认。
-6. **`system.md` 压缩**：若 `system.md` 已较长（例如明显重复、多条过时提案、或通读成本高），写入前须**先压缩**：合并同类项、删除已落地到其它 rule 的条目、折叠过时反馈为短摘要，保持可维护；压缩方案一并请用户确认后再写。
-7. **范围**：公共规则只写 `{{project_docs_dir}}/common_extend_rules/`，仓库规则只写 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`。**不要**改引擎仓库内的 `prompts/`。
+{{extend_rule_revision}}
 
 **合规要求**：上述定制约束在本节点全程有效；写入文件前须确认内容与约束一致。
 
@@ -218,7 +205,7 @@ user_note: ""
 - `requirement_type` **只能是** `new` 或 `existing_change`（固化现有行为也写 `existing_change`）；写错则无法进入 plan
 - `requirement_approval.status` 只能是 `pending` 或 `approved`
 - 定稿首次写入时：`status: pending`
-- 用户明确表示定稿无误后：改为 `approved`，填写 `confirmed_at`（ISO 时间）与 `user_note`
+- 用户明确表示定稿无误后：先重写摘要，摘要写完，再改为 `approved`，填写 `confirmed_at`（ISO 时间）与 `user_note`
 - **仅当** 类型合法且 `status: approved` 后，workflow 才会进入制定计划
 
 之后输出完整 Markdown 正文，**正文必须显式分为两大块**（供不同读者并行阅读）：
@@ -266,7 +253,7 @@ user_note: ""
 1. 向用户展示定稿要点摘要
 2. 询问是否确认定稿无误、可进入 plan 阶段
 3. 若用户提出修改，更新定稿并保持 `requirement_approval.status: pending`
-4. 若用户明确确认，更新为 `approved` 并写入文件
+4. 若用户明确确认，先不要写 `approved`。先重写 `{{requirement_summary_path}}`。只写三节，每节几句话：需求背景、要做什么事、相关需求。相关需求没有就写「无」。不要写主流程、关键规则、不做的事、边界、澄清清单、现状、路径或用户故事全文。按这次定稿重写。摘要写完，再把 `requirement_approval.status` 写成 `approved`。
 
 **不要**在 `status: pending` 时声称 workflow 将自动进入下一阶段。
 

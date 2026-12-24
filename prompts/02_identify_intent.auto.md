@@ -25,6 +25,8 @@
 
 {{ai_rules}}
 
+不要改 `{{project_docs_dir}}/common_extend_rules/` 或 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`。
+
 ## 1. 角色
 
 先扫描当前根目录 `{{app_root}}`。

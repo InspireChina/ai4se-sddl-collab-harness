@@ -85,6 +85,8 @@
 
 {{ai_rules}}
 
+不要改 `{{project_docs_dir}}/common_extend_rules/` 或 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`。
+
 ## 结构化摘要
 
 - 需求类型：`{{requirement_type_label}}`（`{{requirement_type}}`）

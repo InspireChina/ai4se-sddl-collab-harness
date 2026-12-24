@@ -1410,6 +1410,9 @@ class NodeRunner:
         context["plain_language_hard_gate"] = self._load_prompt(
             "prompts/plain_language_hard_gate.md"
         )
+        context["requirement_summary_path"] = docs_rel(docs_dir / "summary.md")
+        revision = self._load_prompt("prompts/extend_rule_revision.md")
+        context["extend_rule_revision"] = self._render_prompt(revision, context)
         if node_cfg.node_id == "split_tasks":
             context["subagent_delegation"] = self._testcase_delegation_block(state)
 

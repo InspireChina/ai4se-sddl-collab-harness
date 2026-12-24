@@ -200,6 +200,7 @@ class PhaseResumeHint:
     output_label: str = ""
     auto: bool = False
     detail: str = ""
+    node_id: str = ""
 
     @property
     def inject_markdown(self) -> str:
@@ -210,6 +211,11 @@ class PhaseResumeHint:
         label = self.output_label or "本节点产出文件"
         if self.stage == "clarify":
             if self.auto:
+                approve_step = (
+                    "需求分析须先重写 `summary.md`，再写成 `approved`。"
+                    if self.node_id == "analyze_requirements"
+                    else "并将 approval **直接写为 `approved`**。"
+                )
                 return "\n".join(
                     [
                         f"> **断点续跑（引擎判定）**：`{label}` 已存在 → **初稿已完成**；"
@@ -217,8 +223,8 @@ class PhaseResumeHint:
                         "> **禁止**推倒重写初稿全文、禁止从阶段 1 重来。",
                         "> **立即自决澄清**：对每条 `status: pending` 自行裁决并回写 "
                         "`resolved` + `answer`（写明依据）；**禁止**残留 pending、"
-                        "**禁止**输出「请回复 / 请选择」。全部 resolved 后定稿，"
-                        "并将 approval **直接写为 `approved`**。",
+                        "**禁止**输出「请回复 / 请选择」。全部 resolved 后定稿。"
+                        + approve_step,
                         "> **自决前核验 `as_is` / `suggestion`**：现状须写清「哪块功能 + 哪个接口/入口"
                         " + 当前行为」；推荐须用大白话写清「选什么 + 做完后会怎样」；"
                         "未达标先补写再落 `answer`。",
@@ -241,30 +247,46 @@ class PhaseResumeHint:
                 ]
             )
         # await_approval
-        if self.auto:
-            return "\n".join(
-                [
-                    f"> **断点续跑（引擎判定）**：`{label}` 已存在；"
-                    "澄清清单已全部 resolved（或无待澄清项）；"
-                    "定稿确认块仍为 **pending**。",
-                    "> **禁止**重写初稿、禁止再开澄清循环、禁止再扫一遍「阶段 1/2」。",
-                    "> **立即定稿收尾**：核对要点后将 approval **直接写为 `approved`**"
-                    "（可注明无人值守自动确认），**不要**再向用户展示确认菜单或等待回复。",
-                    "",
-                ]
+        summary_step = ""
+        if self.node_id == "analyze_requirements":
+            summary_step = (
+                "> 用户确认或无人值守核对之后，**先不要**写 `approved`。"
+                "先重写 `summary.md`。摘要写完，才把 approval 写成 `approved`。"
             )
-        return "\n".join(
-            [
+        if self.auto:
+            lines = [
                 f"> **断点续跑（引擎判定）**：`{label}` 已存在；"
                 "澄清清单已全部 resolved（或无待澄清项）；"
                 "定稿确认块仍为 **pending**。",
                 "> **禁止**重写初稿、禁止再开澄清循环、禁止再扫一遍「阶段 1/2」。",
-                "> **立即进入定稿确认**：展示定稿要点，请用户确认；"
-                "要改则改完后 approval 仍写 pending，用户明确确认后再写 `approved`。"
-                "**禁止**自行把 approval 写成 `approved`。",
-                "",
+                "> **立即定稿收尾**：核对要点后将 approval **直接写为 `approved`**"
+                "（可注明无人值守自动确认），**不要**再向用户展示确认菜单或等待回复。",
             ]
-        )
+            if summary_step:
+                lines[2] = (
+                    "> **立即定稿收尾**：核对要点，**不要**再向用户展示确认菜单或等待回复。"
+                )
+                lines.append(summary_step)
+            lines.append("")
+            return "\n".join(lines)
+        lines = [
+            f"> **断点续跑（引擎判定）**：`{label}` 已存在；"
+            "澄清清单已全部 resolved（或无待澄清项）；"
+            "定稿确认块仍为 **pending**。",
+            "> **禁止**重写初稿、禁止再开澄清循环、禁止再扫一遍「阶段 1/2」。",
+            "> **立即进入定稿确认**：展示定稿要点，请用户确认；"
+            "要改则改完后 approval 仍写 pending，用户明确确认后再写 `approved`。"
+            "**禁止**自行把 approval 写成 `approved`。",
+        ]
+        if summary_step:
+            lines[2] = (
+                "> **立即进入定稿确认**：展示定稿要点，请用户确认；"
+                "要改则改完后 approval 仍写 pending。"
+                "**禁止**自行把 approval 写成 `approved`。"
+            )
+            lines.append(summary_step)
+        lines.append("")
+        return "\n".join(lines)
 
 
 def insert_resume_inject(prompt: str, inject: str) -> str:
@@ -305,12 +327,14 @@ def resolve_phase_resume(
     auto = bool(state.get("auto"))
     path = _stage_file(docs_dir, node_id, state)
     if path is None or not path.is_file():
-        return PhaseResumeHint(stage="fresh", auto=auto)
+        return PhaseResumeHint(stage="fresh", auto=auto, node_id=node_id)
 
     content = path.read_text(encoding="utf-8")
     body = _body_without_status(content)
     if len(body) < 40:
-        return PhaseResumeHint(stage="fresh", output_label=path.name, auto=auto)
+        return PhaseResumeHint(
+            stage="fresh", output_label=path.name, auto=auto, node_id=node_id
+        )
 
     approval_status = read_approval_status(content, cfg.approval_block)
     checklist = parse_clarification_checklist(content)
@@ -323,10 +347,13 @@ def resolve_phase_resume(
             pending_count=max(checklist.pending_count, 1),
             output_label=path.name,
             auto=auto,
+            node_id=node_id,
         )
 
     if approval_status == "approved":
-        return PhaseResumeHint(stage="fresh", output_label=path.name, auto=auto)
+        return PhaseResumeHint(
+            stage="fresh", output_label=path.name, auto=auto, node_id=node_id
+        )
 
     pending = checklist.pending_items()
     if pending or (has_checklist_block and not checklist.all_resolved):
@@ -335,6 +362,7 @@ def resolve_phase_resume(
             pending_count=len(pending) or checklist.pending_count,
             output_label=path.name,
             auto=auto,
+            node_id=node_id,
         )
 
     # 文件在 + 澄清已齐 + approval 非 approved → 直接定稿确认
@@ -343,6 +371,7 @@ def resolve_phase_resume(
         pending_count=0,
         output_label=path.name,
         auto=auto,
+        node_id=node_id,
     )
 
 
