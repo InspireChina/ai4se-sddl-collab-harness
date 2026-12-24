@@ -47,7 +47,11 @@ from ..parsers.approval_parser import (
 )
 from ..parsers.requirement_parser import RequirementMetadata, parse_requirement_metadata
 from ..parsers.test_report_parser import parse_test_passed, verify_report_ready
-from ..parsers.workflow_status_parser import WorkflowStatus, upsert_workflow_status
+from ..parsers.workflow_status_parser import (
+    WorkflowStatus,
+    upsert_workflow_status,
+    without_workflow_status,
+)
 from ..router import persist_intent
 from ..worktree import WorktreeError, ensure_requirement_worktrees, planned_code_dirs
 from ..role_output import (
@@ -984,9 +988,7 @@ class NodeRunner:
 
     @staticmethod
     def _strip_existing_status(content: str) -> str:
-        if "## Workflow 状态" not in content:
-            return content
-        return content.split("## Workflow 状态", 1)[0].rstrip()
+        return without_workflow_status(content)
 
     def _resolve_docs_dir(self, state: DevWorkflowState) -> Path:
         docs_dir = state.get("docs_dir") or self.workflow_config.docs_dir

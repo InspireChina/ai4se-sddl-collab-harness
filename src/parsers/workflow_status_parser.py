@@ -95,13 +95,43 @@ def render_workflow_status_table(status: WorkflowStatus) -> str:
     return "\n".join(lines)
 
 
+def split_around_workflow_status(content: str) -> tuple[str, str]:
+    """拆出状态表前后的正文。状态表本身丢掉，表后面的内容保留。
+
+    返回（状态表之前，状态表之后）。没有状态表时，之后为空，之前为全文。
+    """
+    idx = content.find(STATUS_HEADING)
+    if idx < 0:
+        return content, ""
+    before = content[:idx].rstrip()
+    lines = content[idx + len(STATUS_HEADING) :].splitlines()
+    i = 0
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    if i < len(lines) and lines[i].strip().startswith("|"):
+        while i < len(lines) and lines[i].strip().startswith("|"):
+            i += 1
+    after = "\n".join(lines[i:]).strip()
+    return before, after
+
+
+def without_workflow_status(content: str) -> str:
+    """去掉 Workflow 状态表，保留表前和表后的正文。"""
+    before, after = split_around_workflow_status(content)
+    if before and after:
+        return f"{before}\n\n{after}"
+    return before or after
+
+
 def upsert_workflow_status(content: str, status: WorkflowStatus) -> str:
-    """替换或追加 Workflow 状态表。"""
+    """替换或追加 Workflow 状态表。表后面已有的正文挪到表前，避免被状态表截掉。"""
     table = render_workflow_status_table(status)
-    if STATUS_HEADING in content:
-        prefix = content.split(STATUS_HEADING, 1)[0].rstrip()
-        return f"{prefix}\n\n{table}\n"
-    return f"{content.rstrip()}\n\n{table}\n"
+    before, after = split_around_workflow_status(content)
+    parts = [part for part in (before.rstrip(), after) if part]
+    prefix = "\n\n".join(parts)
+    if not prefix:
+        return f"{table}\n"
+    return f"{prefix}\n\n{table}\n"
 
 
 def _parse_optional_bool(raw: str | None) -> bool | None:
