@@ -183,6 +183,7 @@ def test_verify_resume_score_when_table_complete_without_confidence(tmp_path: Pa
     assert hint is not None
     assert hint.stage == "score"
     assert "阶段 3" in hint.inject_markdown
+    assert hint.inject_markdown.index("耗时分析报告") < hint.inject_markdown.index("再写 approved")
 
 
 def test_verify_resume_finalize_when_confidence_settled(tmp_path: Path) -> None:
@@ -190,7 +191,10 @@ def test_verify_resume_finalize_when_confidence_settled(tmp_path: Path) -> None:
     hint = resolve_phase_resume(docs, "verify_tests", {"delivery_role": "backend"})
     assert hint is not None
     assert hint.stage == "finalize"
-    assert "approved" in hint.inject_markdown
+    assert "耗时分析报告" in hint.inject_markdown
+    assert hint.inject_markdown.index("耗时分析报告") < hint.inject_markdown.index(
+        "写成 `approved`"
+    )
 
 
 def test_verify_resume_repair_when_approved_but_failed(tmp_path: Path) -> None:

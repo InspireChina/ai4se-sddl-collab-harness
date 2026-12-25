@@ -123,7 +123,10 @@ def test_resume_finalize_when_tasks_done_but_not_approved(tmp_path: Path) -> Non
     assert hint is not None
     assert hint.stage == "finalize"
     assert "人工后续事项" in hint.inject_markdown
-    assert "approved" in hint.inject_markdown
+    assert "耗时分析报告" in hint.inject_markdown
+    assert hint.inject_markdown.index("耗时分析报告") < hint.inject_markdown.index(
+        "写成 `approved`"
+    )
 
 
 def test_resume_repair_when_approved_but_task_missing(tmp_path: Path) -> None:

@@ -205,7 +205,7 @@ nodes:
     intent/                     # 本地意图缓存（不提交）
     plan/                       # 计划、用例报告 + attachments/
     task/                       # 任务
-    code/                       # 实现 / 测试 / review / 提交；用例结果 auto-test-results.md + 截图 auto-test-evidence/
+    code/                       # 实现 / 测试 / review / 提交；编码和测试定稿前各写一份耗时分析；用例结果 auto-test-results.md + 截图 auto-test-evidence/
     temp-prompts/               # 运行时提示词；路径相对该提示词文件所在目录（reopen 在 change-vN/）
 ```
 
