@@ -148,6 +148,28 @@ def test_requirements_prompts_write_short_summary_after_approval() -> None:
         assert "project-technical.md" not in text
 
 
+def test_implement_and_verify_prompts_write_time_report_before_approved() -> None:
+    root = Path(__file__).resolve().parents[1] / "prompts"
+    cases = {
+        "04_implement_code.md": ("04-time-analysis", "implementation_approval"),
+        "04_implement_code.auto.md": ("04-time-analysis", "implementation_approval"),
+        "05_verify_tests.md": ("05-time-analysis", "test_report_approval"),
+        "05_verify_tests.auto.md": ("05-time-analysis", "test_report_approval"),
+    }
+    for name, (report_name, approval) in cases.items():
+        text = (root / name).read_text(encoding="utf-8")
+        assert report_name in text
+        assert "后面怎么优化" in text
+        assert "时间花在哪" in text
+        assert "禁止估一个数" in text
+        approved_at = text.rfind("先不要写 `approved`")
+        report_at = text.rfind("耗时分析报告写完")
+        marker_at = text.rfind(f"```yaml {approval}")
+        assert approved_at != -1
+        assert report_at != -1
+        assert approved_at < report_at < marker_at
+
+
 def test_extend_rule_revision_only_on_interactive_prompts() -> None:
     root = Path(__file__).resolve().parents[1] / "prompts"
     text = (root / "extend_rule_revision.md").read_text(encoding="utf-8")

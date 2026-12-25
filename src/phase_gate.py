@@ -488,7 +488,7 @@ def _verify_resume_inject(
             "> **禁止**重跑已 pass 的类，**禁止**改这些行，**禁止**从阶段 1 重写测试。",
             "> **立即进入阶段 3**：写最终置信度。低于 0.8 才进阶段 4 补测；"
             "补测的类测完立刻追加一行，并把进度改回 `in_progress`，再次全部 pass 后再写 `complete`。",
-            "> 置信度已 ≥ 0.8 或已写明已做尽时，不要再补测，进入阶段 5 只补其余章节并写 approved。",
+            "> 置信度已 ≥ 0.8 或已写明已做尽时，不要再补测，进入阶段 5 只补其余章节。先写完耗时分析报告，再写 approved。",
         ]
     elif stage == "finalize":
         lines = [
@@ -496,7 +496,7 @@ def _verify_resume_inject(
             "> **禁止**再跑已 pass 的测试类，**禁止**重写测试报告表。",
             "> **立即定稿**：补齐执行环境、验证循环摘要、置信度评估、问题与建议。",
             "> 这次按用例执行过，才写用例追溯表，并让用例结果表紧挨测试报告表。没按用例执行，不要补这两处。",
-            "> 进度保持 `complete`；把 `test_report_approval.status` 写成 `approved`。",
+            "> 进度保持 `complete`。先写完耗时分析报告，再把 `test_report_approval.status` 写成 `approved`。没有这份报告，禁止写 `approved`。",
         ]
     else:
         lines = [
@@ -621,7 +621,7 @@ def _implement_resume_inject(
             f"> **断点续跑（引擎判定）**：`{label}` 的任务都已结束（`done`，或用户已选人工介入 / 当前不做的 `accepted`）。",
             f"> 已 done：{done}。已由用户决定：{accepted}。**禁止**重写这些任务的代码。",
             "> **立即收尾**：`accepted` 的原因必须出现在 `## 人工后续事项`；没有要人接手的事就写「无」。",
-            "> 然后把 `implementation_approval.status` 写成 `approved`。",
+            "> 先写完耗时分析报告，再把 `implementation_approval.status` 写成 `approved`。没有这份报告，禁止写 `approved`。",
         ]
     else:
         lines = [
