@@ -105,7 +105,9 @@ def test_resume_clarify_auto_self_resolve(tmp_path: Path) -> None:
     assert hint.auto is True
     text = hint.inject_markdown
     assert "立即自决澄清" in text
-    assert "直接写为 `approved`" in text
+    assert "写成 `approved`" in text
+    assert "summary.md" in text
+    assert "项目记忆" not in text
     assert "禁止**残留 pending" in text or "禁止残留 pending" in text
     assert "自决前核验 `as_is` / `suggestion`" in text
     assert "做完后会怎样" in text
@@ -127,6 +129,9 @@ def test_resume_await_approval_when_checklist_done(tmp_path: Path) -> None:
     assert "禁止再开澄清循环" in hint.inject_markdown
     assert "请用户确认" in hint.inject_markdown
     assert "禁止**自行把 approval" in hint.inject_markdown
+    assert "先不要**写 `approved`" in hint.inject_markdown
+    assert "summary.md" in hint.inject_markdown
+    assert "项目记忆" not in hint.inject_markdown
 
 
 def test_resume_await_approval_auto_direct_approve(tmp_path: Path) -> None:
@@ -143,7 +148,9 @@ def test_resume_await_approval_auto_direct_approve(tmp_path: Path) -> None:
     assert hint.auto is True
     text = hint.inject_markdown
     assert "立即定稿收尾" in text
-    assert "直接写为 `approved`" in text
+    assert "先不要**写 `approved`" in text
+    assert "summary.md" in text
+    assert "项目记忆" not in text
     assert "请用户确认" not in text
     assert "不要**再向用户展示确认菜单" in text or "不要再向用户展示确认菜单" in text
 

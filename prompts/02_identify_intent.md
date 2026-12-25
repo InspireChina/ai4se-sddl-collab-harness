@@ -25,6 +25,8 @@
 
 {{ai_rules}}
 
+{{extend_rule_revision}}
+
 ## 1. 角色
 
 先扫描当前根目录 `{{app_root}}`。

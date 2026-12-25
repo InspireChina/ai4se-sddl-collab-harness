@@ -55,6 +55,8 @@
 
 {{ai_rules}}
 
+不要改 `{{project_docs_dir}}/common_extend_rules/` 或 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`。
+
 ## 工程范围
 
 业务代码在工作树 `{{involved_worktrees_text}}`。测试在这些工作树里执行。

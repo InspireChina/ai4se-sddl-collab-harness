@@ -31,6 +31,8 @@
 
 {{ai_rules}}
 
+不要改 `{{project_docs_dir}}/common_extend_rules/` 或 `{{project_docs_dir}}/repos/<仓库名>/extend_rules/`。
+
 ### 裁决
 
 - 若本节**不是**「（无额外项目约束）」：按扩展 rule 执行提交（或 rule 规定的跳过逻辑）；完成后写 `{{output_path}}`。

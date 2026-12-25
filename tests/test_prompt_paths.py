@@ -76,7 +76,11 @@ def test_ai_rules_write_back_uses_relative_project_docs() -> None:
 def test_all_prompts_declare_temp_prompts_path_anchor() -> None:
     root = Path(__file__).resolve().parents[1] / "prompts"
     # reopen_inject / plain_language_hard_gate 是引擎叠加或注入片段，不是独立节点提示词
-    skip = {"reopen_inject.md", "plain_language_hard_gate.md"}
+    skip = {
+        "reopen_inject.md",
+        "plain_language_hard_gate.md",
+        "extend_rule_revision.md",
+    }
     missing = [
         p.name
         for p in sorted(root.glob("*.md"))
@@ -94,7 +98,11 @@ def test_all_node_prompts_inject_plain_language_hard_gate() -> None:
     frag = (root / "plain_language_hard_gate.md").read_text(encoding="utf-8")
     assert "说人话——硬门槛" in frag
     assert "禁止电报体" in frag
-    skip = {"plain_language_hard_gate.md", "reopen_inject.md"}
+    skip = {
+        "plain_language_hard_gate.md",
+        "reopen_inject.md",
+        "extend_rule_revision.md",
+    }
     missing = [
         p.name
         for p in sorted(root.glob("*.md"))
@@ -111,3 +119,62 @@ def test_all_node_prompts_inject_plain_language_hard_gate() -> None:
         )
         assert "{{plain_language_hard_gate}}" not in rendered
         assert "说人话——硬门槛" in rendered
+
+
+def test_requirements_prompts_write_short_summary_after_approval() -> None:
+    root = Path(__file__).resolve().parents[1] / "prompts"
+    for name in ("01_requirements.md", "01_requirements.auto.md"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert "{{requirement_summary_path}}" in text
+        assert "需求背景、要做什么事、相关需求" in text
+        assert "不要写主流程、关键规则、不做的事、边界" in text
+        rendered = NodeRunner._render_prompt(
+            text, {"requirement_summary_path": "../summary.md"}
+        )
+        assert "{{requirement_summary_path}}" not in rendered
+        assert "../summary.md" in rendered
+        assert "先不要写 `approved`" in text
+        assert "{{project_business_memory_path}}" not in text
+        assert "{{project_technical_memory_path}}" not in text
+        assert "项目记忆" not in text
+        stage = text.split("### 阶段 4", 1)[1]
+        assert stage.index("{{requirement_summary_path}}") < stage.index("写成 `approved`")
+
+    for path in sorted(root.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        assert "{{project_memory}}" not in text
+        assert "{{project_memory_rules}}" not in text
+        assert "project-business.md" not in text
+        assert "project-technical.md" not in text
+
+
+def test_extend_rule_revision_only_on_interactive_prompts() -> None:
+    root = Path(__file__).resolve().parents[1] / "prompts"
+    text = (root / "extend_rule_revision.md").read_text(encoding="utf-8")
+    assert "{{project_docs_dir}}" in text
+    rendered = NodeRunner._render_prompt(text, {"project_docs_dir": "../../.."})
+    assert "{{project_docs_dir}}" not in rendered
+    assert "../../../common_extend_rules/" in rendered
+    assert "用户明确同意前" in rendered
+
+    interactive = {
+        "01_requirements.md",
+        "02_identify_intent.md",
+        "02_plan_session.md",
+        "03_split_tasks.md",
+        "04_implement_code.md",
+        "05_verify_tests.md",
+        "06_ai_review.md",
+        "07_commit.md",
+    }
+    for path in sorted(root.glob("*.md")):
+        body = path.read_text(encoding="utf-8")
+        if path.name in interactive:
+            assert "{{extend_rule_revision}}" in body
+            assert "用户反馈 → 扩展 rule 修订" not in body
+            continue
+        if path.name == "extend_rule_revision.md":
+            continue
+        assert "{{extend_rule_revision}}" not in body
+        if path.name.endswith(".auto.md") or path.name.startswith("02_design_test_cases"):
+            assert "不要改" in body and "extend_rules/" in body
