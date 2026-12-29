@@ -145,6 +145,17 @@ def test_phase_complete_verify_tests(tmp_path: Path) -> None:
     assert not phase_complete(docs, "verify_tests", state)
 
     path.write_text(_report_body(approved=True), encoding="utf-8")
+    assert not phase_complete(docs, "verify_tests", state)
+    time_path = docs / "code" / "05-time-analysis-backend.md"
+    time_path.write_text(
+        "# 耗时分析\n\n```yaml time_analysis_review\nstatus: pending\n```\n",
+        encoding="utf-8",
+    )
+    assert not phase_complete(docs, "verify_tests", state)
+    time_path.write_text(
+        "# 耗时分析\n\n```yaml time_analysis_review\nstatus: completed\n```\n",
+        encoding="utf-8",
+    )
     assert phase_complete(docs, "verify_tests", state)
 
 
@@ -195,6 +206,25 @@ def test_verify_resume_finalize_when_confidence_settled(tmp_path: Path) -> None:
     assert hint.inject_markdown.index("耗时分析报告") < hint.inject_markdown.index(
         "写成 `approved`"
     )
+
+
+def test_verify_resume_finalize_when_approved_but_time_analysis_pending(
+    tmp_path: Path,
+) -> None:
+    docs = _write_report(tmp_path, _report_body(approved=True, confidence="最终置信度 0.91"))
+    time_path = docs / "code" / "05-time-analysis-backend.md"
+    time_path.write_text(
+        "# 耗时分析\n\n```yaml time_analysis_review\nstatus: pending\n```\n",
+        encoding="utf-8",
+    )
+    state = {"delivery_role": "backend"}
+    assert not phase_complete(docs, "verify_tests", state)
+    hint = resolve_phase_resume(docs, "verify_tests", state)
+    assert hint is not None
+    assert hint.stage == "finalize"
+    assert "耗时分析" in hint.inject_markdown
+    assert "completed" in hint.inject_markdown
+    assert "禁止写 `approved`" in hint.inject_markdown
 
 
 def test_verify_resume_repair_when_approved_but_failed(tmp_path: Path) -> None:

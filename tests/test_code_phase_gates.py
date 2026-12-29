@@ -46,6 +46,19 @@ def _write(docs: Path, logical: str, block: str, *, approved: bool) -> None:
     path.write_text(_body(block, approved=approved), encoding="utf-8")
 
 
+def _write_time_analysis(docs: Path, logical: str, status: str) -> None:
+    stem = logical.removesuffix(".md")
+    path = docs / "code" / f"{stem}-backend.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "# 耗时分析\n\n"
+        "```yaml time_analysis_review\n"
+        f"status: {status}\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+
 def test_implement_ai_review_commit_gates(tmp_path: Path) -> None:
     docs = tmp_path / "spec" / "demo"
     state = {"delivery_role": "backend"}
@@ -53,6 +66,10 @@ def test_implement_ai_review_commit_gates(tmp_path: Path) -> None:
     _write(docs, "04-implementation.md", "implementation_approval", approved=False)
     assert not phase_complete(docs, "implement_code", state)
     _write(docs, "04-implementation.md", "implementation_approval", approved=True)
+    assert not phase_complete(docs, "implement_code", state)
+    _write_time_analysis(docs, "04-time-analysis.md", "pending")
+    assert not phase_complete(docs, "implement_code", state)
+    _write_time_analysis(docs, "04-time-analysis.md", "completed")
     assert phase_complete(docs, "implement_code", state)
 
     _write(docs, "06-ai-review.md", "ai_review_approval", approved=False)
@@ -73,4 +90,6 @@ def test_clamp_blocks_skip_ahead(tmp_path: Path) -> None:
     assert _clamp_code_target(docs, "backend", "ai_review") == "implement_code"
 
     _write(docs, "04-implementation.md", "implementation_approval", approved=True)
+    assert _clamp_code_target(docs, "backend", "verify_tests") == "implement_code"
+    _write_time_analysis(docs, "04-time-analysis.md", "completed")
     assert _clamp_code_target(docs, "backend", "verify_tests") == "verify_tests"
