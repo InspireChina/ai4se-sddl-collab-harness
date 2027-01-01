@@ -162,12 +162,19 @@ def test_implement_and_verify_prompts_write_time_report_before_approved() -> Non
         assert "后面怎么优化" in text
         assert "时间花在哪" in text
         assert "禁止估一个数" in text
-        approved_at = text.rfind("先不要写 `approved`")
-        report_at = text.rfind("耗时分析报告写完")
         marker_at = text.rfind(f"```yaml {approval}")
+        before_marker = text[:marker_at]
+        approved_at = before_marker.rfind("先不要写 `approved`")
+        report_at = before_marker.rfind("耗时分析报告写完")
+        review_at = before_marker.rfind("重新打开这份报告复核")
+        completed_at = before_marker.rfind("status` 写成 `completed`")
         assert approved_at != -1
         assert report_at != -1
-        assert approved_at < report_at < marker_at
+        assert review_at != -1
+        assert completed_at != -1
+        assert approved_at < report_at < review_at < completed_at
+        assert "time_analysis_review" in text
+        assert "status: completed" in text
 
 
 def test_extend_rule_revision_only_on_interactive_prompts() -> None:

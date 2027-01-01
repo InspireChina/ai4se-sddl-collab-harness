@@ -32,18 +32,19 @@ LEGACY_CHANGE_REQUIREMENTS_RE = re.compile(
 REOPEN_INJECT_PROMPT = "prompts/reopen_inject.md"
 REVIEWED_CHANGES_KEY = "reviewed_changes"
 
-# 节点顺序（intent 单独处理）
-# design_test_cases 挂在 split_tasks 内；cascade 上仍紧随 plan，因用例主要对照定稿计划
-REOPEN_CASCADE = (
-    "analyze_requirements",
-    "plan_session",
-    "design_test_cases",
-    "split_tasks",
-    "implement_code",
-    "verify_tests",
-    "ai_review",
-    "commit_code",
+# 阶段分层（intent 单独处理）：同层节点互为兄弟，互不失效。
+# design_test_cases 挂在 split_tasks 内运行，但用例与任务都只依赖定稿计划，
+# 所以失效级联里同层：任一 patch 只打回「编码及之后」。
+REOPEN_LAYERS: tuple[tuple[str, ...], ...] = (
+    ("analyze_requirements",),
+    ("plan_session",),
+    ("design_test_cases", "split_tasks"),
+    ("implement_code",),
+    ("verify_tests",),
+    ("ai_review",),
+    ("commit_code",),
 )
+_ALL_REOPEN_NODES = tuple(node for layer in REOPEN_LAYERS for node in layer)
 
 # 图上可直接 resume 的节点（design_test_cases 挂在 split_tasks 内，不是独立图节点）
 REOPEN_GRAPH_NODES = (
@@ -507,24 +508,33 @@ def _collect_stage_paths(docs_dir: Path, node_id: str, role: str = "") -> list[P
 
 # 需求文档不按角色拆。其余阶段在意图确认后再按 delivery_role 打回。
 _POST_INTENT_NODES = tuple(
-    node_id for node_id in REOPEN_CASCADE if node_id != "analyze_requirements"
+    node_id for node_id in _ALL_REOPEN_NODES if node_id != "analyze_requirements"
 )
 
 
 def reset_downstream_approvals(
-    docs_dir: Path, *, role: str, after_node: str
+    docs_dir: Path, *, role: str, after_node: str, change_ref: str = ""
 ) -> list[str]:
-    """某节点 impact=patch 后：仅将该节点之后的 approval 打回 pending。"""
-    try:
-        idx = REOPEN_CASCADE.index(after_node)
-    except ValueError:
-        idx = -1
-    targets = REOPEN_CASCADE[idx + 1 :]
+    """某节点 impact=patch 后：仅将严格下游层的 approval 打回 pending。
+
+    同层节点互为兄弟（用例 ↔ 任务）不互相打回。下游文档若已写入本轮
+    ``reviewed_changes``，说明该阶段已按本 change 复核过，也不再打回。
+    """
+    targets: list[str] = []
+    passed = False
+    for layer in REOPEN_LAYERS:
+        if passed:
+            targets.extend(layer)
+        elif after_node in layer:
+            passed = True
+    if not passed:
+        targets = list(_ALL_REOPEN_NODES)
     return _reset_nodes_pending(
         docs_dir,
         targets,
         role=role,
         log_prefix=f"reopen：节点 {after_node} 有改动 →",
+        change_ref=change_ref,
     )
 
 
@@ -540,7 +550,7 @@ def reset_stage_approvals(
     ``backend`` / ``frontend`` 只改该角色自己的文件。
     需求、用例这类不按角色拆的文件不受 role 过滤。
     """
-    targets = node_ids if node_ids is not None else REOPEN_CASCADE
+    targets = node_ids if node_ids is not None else _ALL_REOPEN_NODES
     return _reset_nodes_pending(docs_dir, targets, role=role, log_prefix="reopen：")
 
 
@@ -627,6 +637,7 @@ def _reset_nodes_pending(
     *,
     role: str,
     log_prefix: str,
+    change_ref: str = "",
 ) -> list[str]:
     touched: list[str] = []
     for node_id in node_ids:
@@ -639,6 +650,8 @@ def _reset_nodes_pending(
             except OSError:
                 continue
             if cfg.approval_block not in text:
+                continue
+            if change_ref and content_has_reviewed(text, change_ref):
                 continue
             approval = parse_approval(text, cfg.approval_block)
             if approval.status == "pending" or not approval.is_approved:

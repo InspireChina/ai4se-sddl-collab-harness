@@ -635,8 +635,12 @@ class NodeRunner:
                             or state.get("delivery_role")
                             or ""
                         )
+                        refs = self._change_review_refs(state)
                         reset_downstream_approvals(
-                            docs_dir, role=role_for_reset, after_node=node_id
+                            docs_dir,
+                            role=role_for_reset,
+                            after_node=node_id,
+                            change_ref=refs[0] if refs else "",
                         )
 
                     if change_file:

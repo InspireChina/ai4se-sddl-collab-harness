@@ -54,6 +54,18 @@ def _write(docs: Path, logical: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def _write_time_analysis(docs: Path, status: str = "completed") -> None:
+    path = docs / "code" / "04-time-analysis-backend.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "# 耗时分析\n\n"
+        "```yaml time_analysis_review\n"
+        f"status: {status}\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+
 def test_task_ids_ignore_fenced_example() -> None:
     assert parse_task_ids(_tasks("TASK1", "TASK2")) == ["TASK1", "TASK2"]
 
@@ -88,6 +100,8 @@ def test_phase_complete_requires_every_task_done(tmp_path: Path) -> None:
             rows="| TASK1 | done | src/A.java | |\n| TASK2 | done | src/B.java | |\n",
         ),
     )
+    assert not phase_complete(docs, "implement_code", state)
+    _write_time_analysis(docs)
     assert phase_complete(docs, "implement_code", state)
 
 
@@ -127,6 +141,25 @@ def test_resume_finalize_when_tasks_done_but_not_approved(tmp_path: Path) -> Non
     assert hint.inject_markdown.index("耗时分析报告") < hint.inject_markdown.index(
         "写成 `approved`"
     )
+
+
+def test_resume_finalize_when_approved_but_time_analysis_pending(tmp_path: Path) -> None:
+    docs = tmp_path / "spec" / "demo"
+    state = {"delivery_role": "backend"}
+    _write(docs, "03-tasks.md", _tasks("TASK1"))
+    _write(
+        docs,
+        "04-implementation.md",
+        _report(approved=True, rows="| TASK1 | done | src/A.java | |\n"),
+    )
+    _write_time_analysis(docs, "pending")
+    assert not phase_complete(docs, "implement_code", state)
+    hint = resolve_phase_resume(docs, "implement_code", state)
+    assert hint is not None
+    assert hint.stage == "finalize"
+    assert "耗时分析" in hint.inject_markdown
+    assert "completed" in hint.inject_markdown
+    assert "禁止写 `approved`" in hint.inject_markdown
 
 
 def test_resume_repair_when_approved_but_task_missing(tmp_path: Path) -> None:
@@ -174,4 +207,6 @@ def test_accepted_passes_after_user_agrees(tmp_path: Path) -> None:
     )
     _write(docs, "03-tasks.md", _tasks("TASK1", "TASK2"))
     _write(docs, "04-implementation.md", body)
+    assert not phase_complete(docs, "implement_code", state)
+    _write_time_analysis(docs)
     assert phase_complete(docs, "implement_code", state)

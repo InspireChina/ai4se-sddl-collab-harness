@@ -413,6 +413,38 @@ def _validate_agent_done_approval(content: str, cfg: PhaseConfig) -> bool:
     return read_approval_status(content, cfg.approval_block) == "approved"
 
 
+TIME_ANALYSIS_NAMES = {
+    "implement_code": ("04-implementation", "04-time-analysis"),
+    "verify_tests": ("05-test-report", "05-time-analysis"),
+}
+
+
+def time_analysis_path(final_path: Path, node_id: str) -> Path | None:
+    """耗时分析和节点定稿文件放在同一目录，角色后缀相同。"""
+    names = TIME_ANALYSIS_NAMES.get(node_id)
+    if names is None:
+        return None
+    source, target = names
+    if source not in final_path.name:
+        return None
+    return final_path.with_name(final_path.name.replace(source, target, 1))
+
+
+def time_analysis_completed(docs_dir: Path, node_id: str, state: DevWorkflowState) -> bool:
+    """耗时分析报告复核完成后，才会写成 status: completed。"""
+    final_path = _stage_file(docs_dir, node_id, state)
+    if final_path is None:
+        return False
+    path = time_analysis_path(final_path, node_id)
+    if path is None or not path.is_file():
+        return False
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return read_approval_status(content, "time_analysis_review") == "completed"
+
+
 def _validate_implementation_final(content: str, cfg: PhaseConfig) -> bool:
     """实现定稿：approval 为 approved，进度表每行已结束，accepted 已写入人工后续事项。"""
     if not _validate_agent_done_approval(content, cfg):
@@ -443,8 +475,11 @@ def _resolve_verify_resume(docs_dir: Path, state: DevWorkflowState) -> PhaseResu
 
     approval = read_approval_status(content, "test_report_approval")
     ready = report_suite_ready(content)
-    if approval == "approved" and ready:
+    time_ready = time_analysis_completed(docs_dir, "verify_tests", state)
+    if approval == "approved" and ready and time_ready:
         stage = "done"
+    elif approval == "approved" and ready:
+        stage = "finalize"
     elif approval == "approved":
         stage = "repair"
     elif not ready:
@@ -488,7 +523,7 @@ def _verify_resume_inject(
             "> **禁止**重跑已 pass 的类，**禁止**改这些行，**禁止**从阶段 1 重写测试。",
             "> **立即进入阶段 3**：写最终置信度。低于 0.8 才进阶段 4 补测；"
             "补测的类测完立刻追加一行，并把进度改回 `in_progress`，再次全部 pass 后再写 `complete`。",
-            "> 置信度已 ≥ 0.8 或已写明已做尽时，不要再补测，进入阶段 5 只补其余章节。先写完耗时分析报告，再写 approved。",
+            "> 置信度已 ≥ 0.8 或已写明已做尽时，不要再补测，进入阶段 5 只补其余章节。先写完耗时分析报告并复核，把其中的 `status` 写成 `completed`，再写 approved。",
         ]
     elif stage == "finalize":
         lines = [
@@ -496,7 +531,7 @@ def _verify_resume_inject(
             "> **禁止**再跑已 pass 的测试类，**禁止**重写测试报告表。",
             "> **立即定稿**：补齐执行环境、验证循环摘要、置信度评估、问题与建议。",
             "> 这次按用例执行过，才写用例追溯表，并让用例结果表紧挨测试报告表。没按用例执行，不要补这两处。",
-            "> 进度保持 `complete`。先写完耗时分析报告，再把 `test_report_approval.status` 写成 `approved`。没有这份报告，禁止写 `approved`。",
+            "> 进度保持 `complete`。先写完耗时分析报告，再重新打开复核。复核通过后把耗时分析里的 `status` 写成 `completed`，然后才把 `test_report_approval.status` 写成 `approved`。耗时分析还不是 `completed` 时，禁止写 `approved`。测试报告如果已经写成 `approved`，先不要改回去，先把耗时分析复核完。",
         ]
     else:
         lines = [
@@ -548,8 +583,11 @@ def _resolve_implement_resume(docs_dir: Path, state: DevWorkflowState) -> PhaseR
     blocked = blocked_task_lines(content)
     open_items = open_task_labels(content, required)
     actionable = [item for item in open_items if "（blocked）" not in item]
-    if approval == "approved" and settled:
+    time_ready = time_analysis_completed(docs_dir, "implement_code", state)
+    if approval == "approved" and settled and time_ready:
         stage = "done"
+    elif approval == "approved" and settled:
+        stage = "finalize"
     elif approval == "approved":
         stage = "repair"
     elif blocked and not actionable:
@@ -621,7 +659,7 @@ def _implement_resume_inject(
             f"> **断点续跑（引擎判定）**：`{label}` 的任务都已结束（`done`，或用户已选人工介入 / 当前不做的 `accepted`）。",
             f"> 已 done：{done}。已由用户决定：{accepted}。**禁止**重写这些任务的代码。",
             "> **立即收尾**：`accepted` 的原因必须出现在 `## 人工后续事项`；没有要人接手的事就写「无」。",
-            "> 先写完耗时分析报告，再把 `implementation_approval.status` 写成 `approved`。没有这份报告，禁止写 `approved`。",
+            "> 先写完耗时分析报告，再重新打开复核。复核通过后把耗时分析里的 `status` 写成 `completed`，然后才把 `implementation_approval.status` 写成 `approved`。耗时分析还不是 `completed` 时，禁止写 `approved`。实现报告如果已经写成 `approved`，先不要改回去，先把耗时分析复核完。",
         ]
     else:
         lines = [
@@ -702,6 +740,10 @@ def phase_content_ready(docs_dir: Path, node_id: str, state: DevWorkflowState) -
         return False
     if node_id == "implement_code" and not tasks_covered(
         content, _required_task_ids(docs_dir, state)
+    ):
+        return False
+    if node_id in TIME_ANALYSIS_NAMES and not time_analysis_completed(
+        docs_dir, node_id, state
     ):
         return False
     return _role_file_ready(docs_dir, node_id, final_path, content)
