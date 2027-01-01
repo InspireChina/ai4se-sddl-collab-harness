@@ -300,6 +300,127 @@ def test_reset_downstream_approvals(tmp_path: Path) -> None:
     assert "status: pending" in plan_file.read_text(encoding="utf-8")
 
 
+def test_reset_downstream_keeps_approval_already_reviewed(tmp_path: Path) -> None:
+    """下游已对照本轮 change 时，上游 patch 不得把刚确认的审批打回。"""
+    code_dir = tmp_path / "code"
+    code_dir.mkdir()
+    impl = code_dir / "04-implementation-backend.md"
+    impl.write_text(
+        "\n".join(
+            [
+                "# impl",
+                "",
+                "```yaml implementation_approval",
+                "status: approved",
+                "confirmed_at: 2026-01-01T00:00:00",
+                "user_note: ok",
+                "```",
+                "",
+                "```yaml reopen_impact",
+                "impact: patch",
+                "summary: reviewed",
+                "touched_anchors: []",
+                "reviewed_changes:",
+                "  - changes/change-v1.md",
+                "```",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    touched = reset_downstream_approvals(
+        tmp_path,
+        role="backend",
+        after_node="design_test_cases",
+        change_ref="changes/change-v1.md",
+    )
+    assert touched == []
+    assert "status: approved" in impl.read_text(encoding="utf-8")
+
+    stale = code_dir / "04-implementation-backend.md"
+    stale.write_text(
+        stale.read_text(encoding="utf-8").replace(
+            "  - changes/change-v1.md\n", ""
+        ),
+        encoding="utf-8",
+    )
+    touched = reset_downstream_approvals(
+        tmp_path,
+        role="backend",
+        after_node="design_test_cases",
+        change_ref="changes/change-v1.md",
+    )
+    assert touched
+    assert "status: pending" in stale.read_text(encoding="utf-8")
+
+
+def test_reset_downstream_siblings_not_reset(tmp_path: Path) -> None:
+    """用例与任务同层互为兄弟：任一 patch 不得把对方 approval 打回。"""
+    plan_dir = tmp_path / "plan"
+    plan_dir.mkdir()
+    cases = plan_dir / "02-test-cases.md"
+    cases.write_text(
+        "\n".join(
+            [
+                "# cases",
+                "",
+                "```yaml test_cases_approval",
+                "status: approved",
+                "```",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    tasks = task_dir / "03-tasks-backend.md"
+    tasks.write_text(
+        "\n".join(
+            [
+                "# tasks",
+                "",
+                "```yaml tasks_approval",
+                "status: approved",
+                "```",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    code_dir = tmp_path / "code"
+    code_dir.mkdir()
+    impl = code_dir / "04-implementation-backend.md"
+    impl_text = "\n".join(
+        [
+            "# impl",
+            "",
+            "```yaml implementation_approval",
+            "status: approved",
+            "```",
+            "",
+        ]
+    )
+    impl.write_text(impl_text, encoding="utf-8")
+
+    touched = reset_downstream_approvals(
+        tmp_path, role="backend", after_node="split_tasks"
+    )
+    assert touched == [str(impl)]
+    assert "status: approved" in cases.read_text(encoding="utf-8")
+    assert "status: approved" in tasks.read_text(encoding="utf-8")
+    assert "status: pending" in impl.read_text(encoding="utf-8")
+
+    impl.write_text(impl_text, encoding="utf-8")
+    touched = reset_downstream_approvals(
+        tmp_path, role="backend", after_node="design_test_cases"
+    )
+    assert touched == [str(impl)]
+    assert "status: approved" in cases.read_text(encoding="utf-8")
+    assert "status: approved" in tasks.read_text(encoding="utf-8")
+    assert "status: pending" in impl.read_text(encoding="utf-8")
+
+
 def test_reset_all_stage_approvals(tmp_path: Path) -> None:
     req = tmp_path / "requirements"
     req.mkdir()
@@ -829,6 +950,62 @@ def test_testcase_delegation_reopen_waits_for_reviewed_changes(
     assert "test_cases_approval.status: pending" in plain
     assert "tasks_approval" in plain
     assert "reopen_impact.reviewed_changes" not in plain
+
+
+def test_adopt_patched_cases_keeps_reviewed_task_approval(tmp_path: Path) -> None:
+    """任务已对照本 change 并确认后，采纳有改动的用例不得打回 tasks_approval。"""
+    from src.nodes.node_runner import NodeRunner
+    from src.phase_gate import split_tasks_complete
+
+    plan_dir = tmp_path / "plan"
+    task_dir = tmp_path / "task"
+    plan_dir.mkdir()
+    task_dir.mkdir()
+    cases = _approved_test_cases() + (
+        "\n```yaml reopen_impact\n"
+        "impact: patch\n"
+        "summary: cases changed\n"
+        "touched_anchors: []\n"
+        "reviewed_changes:\n"
+        "  - changes/change-v1.md\n"
+        "```\n"
+    )
+    (plan_dir / "02-test-cases.md").write_text(cases, encoding="utf-8")
+    tasks = task_dir / "03-tasks-backend.md"
+    tasks.write_text(
+        _approved_tasks_backend()
+        + (
+            "\n```yaml reopen_impact\n"
+            "impact: patch\n"
+            "summary: tasks reviewed\n"
+            "touched_anchors: []\n"
+            "reviewed_changes:\n"
+            "  - changes/change-v1.md\n"
+            "```\n"
+        ),
+        encoding="utf-8",
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = WorkflowConfig(
+        docs_dir=str(tmp_path),
+        nodes={
+            "design_test_cases": NodeConfig(
+                node_id="design_test_cases",
+                name="用例",
+                tool="echo",
+                prompt_file="prompts/02_design_test_cases.md",
+                output_file="02-test-cases.md",
+            ),
+        },
+        app_root=str(tmp_path),
+        project_docs_dir=str(tmp_path),
+    )
+    state = _reopen_state(tmp_path)
+    assert split_tasks_complete(tmp_path, state)
+    NodeRunner(cfg, root).adopt_existing_output("design_test_cases", state)
+    assert "status: approved" in tasks.read_text(encoding="utf-8")
+    assert split_tasks_complete(tmp_path, state)
 
 
 def test_plan_session_stamp_does_not_mark_test_cases(tmp_path: Path) -> None:
